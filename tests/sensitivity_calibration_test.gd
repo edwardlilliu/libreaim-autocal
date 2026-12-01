@@ -80,6 +80,11 @@ func run() -> void:
 	current_scene = flow
 	await settle()
 	check(flow._phase == Flow.Phase.SETUP, "setup screen opens")
+	check("in 1 second." in Benchmark.turn_around_hint(180.0) and "in 0.5 seconds." in Benchmark.turn_around_hint(360.0), "full-stick example converts both turn speeds to a half-turn time")
+	check(not flow._manual_speed.is_visible_in_tree(), "manual entry stays out of the way when comparing speeds")
+	var manual_toggle: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Set speed manually").front()
+	manual_toggle.pressed.emit()
+	check(flow._manual_speed.is_visible_in_tree(), "manual speed entry is still accessible")
 	check(flow._start_button.disabled == Input.get_connected_joypads().is_empty(), "start gated on physical controller")
 	flow._manual_speed.get_line_edit().text = "110.0"
 	flow._save_manual()
@@ -111,6 +116,7 @@ func run() -> void:
 			check(flow._phase == Flow.Phase.RUNNING, "resume restores round")
 		var total := Benchmark.TARGET_COUNT
 		var speed: float = flow._speeds[flow._index]
+		check(flow._speed_label(speed) in flow._hud_text.text and ("%.1f°/s" % speed) in flow._hud_text.text, "HUD identifies this round's speed and its relation to the saved speed")
 		var duration := 5.0 if is_equal_approx(speed, 120.0) else (7.0 if is_equal_approx(speed, 80.0) else 6.0)
 		for hit in range(total):
 			flow._elapsed = duration * (hit + 1.0) / total
@@ -122,6 +128,7 @@ func run() -> void:
 	check(rounds == 3 and flow._phase == Flow.Phase.RESULTS, "reaches results in three automatic rounds")
 	check(flow._search_results.size() == 3 and rounds * Benchmark.TARGET_COUNT == 9, "at most nine targets in total")
 	check(flow._recommendation.speed == 120, "quick comparison selects winning candidate")
+	check("5.00 s versus 6.00 s" in flow._result_explanation(), "results compare the winning time score to the player's saved round")
 	var apply_button: Button = flow._body.find_children("*", "Button", true, false)[0]
 	check(apply_button.text == "Apply recommendation", "results show the Apply action")
 	apply_button.pressed.emit()
@@ -154,10 +161,17 @@ func run() -> void:
 		flow._process(10.0)
 		await settle()
 	check(flow._phase == Flow.Phase.RESULTS and flow._recommendation.is_empty(), "zero hits reaches results within 30 seconds")
+	check("Time ran out at your saved speed" in flow._result_explanation(), "unfinished baseline explains why the game cannot suggest a speed")
 	for entry in flow._search_results:
 		check(entry.seconds == 10.0 and not entry.valid, "a timed-out speed is recorded and excluded")
 	flow._apply_recommendation()
 	check(saves.get_controller_sensitivity() == before, "timeouts preserve the saved value")
+	flow._search_results.assign([measurement(before, 5.5, 4), measurement(90, 6.0, 3)])
+	flow._recommendation = Benchmark.choose(flow._search_results, before)
+	flow._show_results()
+	check("6.00 s versus 7.33 s" in flow._result_explanation(), "a slower clean round explains its advantage over a faster round with a miss")
+	var table: GridContainer = flow._body.find_children("*", "GridContainer", true, false).front()
+	check(table.get_child(5).text == "5.50 s" and table.get_child(6).text == "1" and table.get_child(7).text == "7.33 s", "results distinguish elapsed time, misses and penalized time")
 	flow._clear_round()
 	flow.queue_free()
 	await settle()
@@ -229,6 +243,10 @@ func verify_live_tuning(saves, global) -> void:
 	var old_rates: Vector2 = saves.get_controller_rates()
 	look.yaw_slider.value = 180
 	look.pitch_slider.value = 90
+	check("in 1 second." in look.get_node("%TurnAround").text, "live turn-around example uses horizontal speed independently of vertical speed")
+	look.yaw_slider.value = 360
+	check("in 0.5 seconds." in look.get_node("%TurnAround").text, "moving the slider updates the example immediately")
+	look.yaw_slider.value = 180
 	var linear_turn := quarter_second_turn(live.player, 0, 0.6)
 	check(is_equal_approx(linear_turn, 22.5), "half effective stick travel gives half horizontal speed on Linear")
 	check(look.yaw_slider.value == 180, "left stick aims without changing focused slider")

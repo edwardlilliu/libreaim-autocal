@@ -36,5 +36,6 @@ func _on_speed_changed(_value: float) -> void:
 
 func _refresh_labels() -> void:
 	%YawValue.text = "%.1f°/s" % yaw_slider.value
+	%TurnAround.text = SaveManager.Sensitivity.turn_around_hint(yaw_slider.value)
 	%PitchValue.text = "%.1f°/s" % pitch_slider.value
 	curve_button.text = "Precision" if curve_button.button_pressed else "Linear"

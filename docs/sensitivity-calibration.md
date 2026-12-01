@@ -10,6 +10,8 @@ Sony's controller profile editor lets a player move the stick and inspect a resp
 
 ## Quick comparison
 
+The number in °/s tells you how far the camera turns in one second with the left stick held fully to one side. At 180°/s, you face behind you in one second. At 360°/s, the same turn takes half a second. The setup screen and horizontal slider show the turnaround time for your setting.
+
 Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Each candidate scales your horizontal and vertical rates together, within their allowed ranges, while retaining your curve. Start once. Aim with the left stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
 
 The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1–720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.

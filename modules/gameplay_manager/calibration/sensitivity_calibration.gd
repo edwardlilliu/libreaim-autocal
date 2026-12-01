@@ -117,7 +117,6 @@ func _clear_screen(title: String, description: String) -> void:
 	_hud.hide()
 	_screen.show()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	_label("CONTROLLER CALIBRATION", 18, ACCENT)
 	_label(title, 40)
 	_label(description, 22)
 
@@ -152,15 +151,20 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Compare turn speeds", "Try up to three speeds. Each gets three targets or ten seconds, whichever comes first.")
+	_clear_screen("Which turn speed helps you aim?", "Each round changes how fast the camera turns when you move the left stick. Try to hit %d targets quickly, with as few misses as you can." % Benchmark.TARGET_COUNT)
 	var rates := SaveManager.get_controller_rates()
-	_label("Horizontal %.1f°/s  •  Vertical %.1f°/s  •  %s curve" % [rates.x, rates.y, SaveManager.get_controller_curve().capitalize()], 24, ACCENT)
+	_label("Your saved speed     %.1f°/s left/right    •    %.1f°/s up/down" % [rates.x, rates.y], 24, ACCENT)
+	_label("°/s means degrees per second. " + Benchmark.turn_around_hint(rates.x), 22)
+	_label("Shoot with RT/R2. Try your saved speed and up to two others. The next round starts after %d hits or %d seconds." % [Benchmark.TARGET_COUNT, int(Benchmark.ROUND_TIMEOUT)], 22)
 	var row := _buttons()
 	_device_picker = OptionButton.new()
 	_device_picker.custom_minimum_size = Vector2(460, 48)
 	_device_picker.add_theme_font_size_override("font_size", 22)
 	row.add_child(_device_picker)
-	_label("Choose a horizontal speed. Vertical speed scales with it, and your stick curve stays the same.", 20)
+	var actions := _buttons()
+	_start_button = _button(actions, "Start comparison", _begin_session, true)
+	_button(actions, "Back to menu", _back)
+	var manual_hint := _label("Set the left/right speed yourself. Up/down speed scales with it.", 20)
 	var manual_row := _buttons()
 	_manual_speed = SpinBox.new()
 	_manual_speed.min_value = Benchmark.MIN_SPEED
@@ -170,13 +174,15 @@ func _show_setup(message: String = "") -> void:
 	_manual_speed.suffix = "°/s"
 	_manual_speed.custom_minimum_size = Vector2(240, 48)
 	manual_row.add_child(_manual_speed)
-	_button(manual_row, "Save manual setting", _save_manual)
+	_button(manual_row, "Save manual speed", _save_manual)
 	_button(manual_row, "Use default (180°/s)", _reset_speed)
-	_label("Aim with the left stick and fire with RT/R2. Speeds switch automatically. We compare your time and misses. Esc or Back pauses.", 20)
+	manual_hint.hide()
+	manual_row.hide()
+	var manual_toggle := _button(actions, "Set speed manually", func():
+		manual_row.visible = not manual_row.visible
+		manual_hint.visible = manual_row.visible)
+	manual_toggle.toggle_mode = true
 	_status = _label(message, 20, ACCENT)
-	var actions := _buttons()
-	_start_button = _button(actions, "Start quick test", _begin_session, true)
-	_button(actions, "Back to menu", _back)
 	_refresh_controllers()
 	if not _start_button.disabled:
 		_start_button.grab_focus()
@@ -194,10 +200,7 @@ func _refresh_controllers() -> void:
 	_start_button.disabled = devices.is_empty()
 	if devices.is_empty():
 		_device_picker.add_item("Connect a controller to start", -1)
-		if _status.text.is_empty():
-			_status.text = "Connect your controller. You can still save a manual speed."
-	elif _status.text.begins_with("Connect your controller"):
-		_status.text = "Controller ready."
+	_status.visible = not _status.text.is_empty()
 
 func _save_manual() -> void:
 	_manual_speed.apply()
@@ -210,6 +213,7 @@ func _save_setup_speed(speed: float) -> void:
 	var err := SaveManager.save_controller_sensitivity(speed)
 	if err != OK:
 		_status.text = "Could not save controller speed (%s)." % error_string(err)
+		_status.show()
 		return
 	_show_setup("Saved %.1f°/s for Play." % speed)
 
@@ -290,10 +294,14 @@ func _process(delta: float) -> void:
 
 func _update_hud() -> void:
 	var speed := _speeds[_index]
-	var relative := "saved" if is_equal_approx(speed, _baseline) else ("faster" if speed > _baseline else "slower")
 	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
-	_hud_text.text = "Speed %d of %d   •   %.1f°/s (%s)\n%d/%d targets   •   %d s left\nEsc / Back: pause" % [
-		_index + 1, _speeds.size(), speed, relative, _hits, Benchmark.TARGET_COUNT, remaining]
+	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nEsc / Back to pause" % [
+		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining]
+
+func _speed_label(speed: float) -> String:
+	if is_equal_approx(speed, _baseline):
+		return "Your saved speed"
+	return "Faster turn" if speed > _baseline else "Slower turn"
 
 func _on_shot() -> void:
 	if _round_active and _phase == Phase.RUNNING:
@@ -330,17 +338,22 @@ func _finish_round() -> void:
 
 func _show_results(save_error: String = "") -> void:
 	_phase = Phase.RESULTS
-	var description := "Quick test complete. We could not establish a better speed. Play keeps %.1f°/s." % _baseline
+	var title := "Keep your saved speed · %.1f°/s" % _baseline
 	if not _recommendation.is_empty():
-		description = "Apply the recommendation to change Play from %.1f°/s to %.1f°/s." % [_baseline, float(_recommendation.speed)]
-	_clear_screen("Recommended controller speed" if not _recommendation.is_empty() else "Keep your current speed", description)
+		title = "Try %.1f°/s in Play" % float(_recommendation.speed)
+	_clear_screen(title, _result_explanation())
+	var table := GridContainer.new()
+	table.columns = 4
+	table.add_theme_constant_override("h_separation", 32)
+	table.add_theme_constant_override("v_separation", 10)
+	_body.add_child(table)
+	_result_row(table, ["Turn speed", "Round time", "Misses", "Time + miss penalty"], ACCENT)
 	for entry in _search_results:
-		var label := "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial"
-		if not entry.valid:
-			_label("%s  %.1f°/s     %d/%d targets before time ran out" % [label, entry.speed, entry.hits, Benchmark.TARGET_COUNT], 22)
-			continue
-		_label("%s  %.1f°/s     %.2f s     %d/%d hits     %.2f s adjusted" % [label, float(entry.speed), float(entry.seconds), int(entry.hits), int(entry.shots), Benchmark.adjusted_seconds(entry)], 22)
-	_label("We compare finished rounds with your saved speed. A suggestion needs 5% lower accuracy-adjusted time with at most one extra miss.", 20)
+		var setting := "%s  ·  %.1f°/s" % [_speed_label(entry.speed), entry.speed]
+		var misses := int(entry.shots) - int(entry.hits)
+		var time := "%.2f s" % entry.seconds if entry.valid else "Timed out (%d/%d hits)" % [entry.hits, Benchmark.TARGET_COUNT]
+		var score := "%.2f s" % Benchmark.adjusted_seconds(entry) if entry.valid else "—"
+		_result_row(table, [setting, time, str(misses), score])
 	if not save_error.is_empty():
 		_label(save_error, 20, ACCENT)
 	var actions := _buttons()
@@ -351,6 +364,30 @@ func _show_results(save_error: String = "") -> void:
 	if not _recommendation.is_empty():
 		_button(actions, "Keep current", _back)
 	_button(actions, "Adjust or retry", _show_setup)
+
+func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE) -> void:
+	for value: String in values:
+		var cell := Label.new()
+		cell.text = value
+		cell.add_theme_font_size_override("font_size", 22)
+		cell.add_theme_color_override("font_color", color)
+		table.add_child(cell)
+
+func _result_explanation() -> String:
+	var saved_round: Dictionary = {}
+	var finished := 0
+	for entry in _search_results:
+		if is_equal_approx(entry.speed, _baseline):
+			saved_round = entry
+		if entry.valid:
+			finished += 1
+	if not saved_round.get("valid", false):
+		return "Time ran out at your saved speed. We need a finished round at that speed to compare the others."
+	if finished == 1:
+		return "You finished all %d targets at your saved speed. The other speeds ran out of time." % Benchmark.TARGET_COUNT
+	if _recommendation.is_empty():
+		return "The other speeds either took too long or cost too many missed shots to recommend a change."
+	return "Missed shots add a time penalty. With misses counted, this speed scored %.2f s versus %.2f s at your saved speed. Lower is better." % [Benchmark.adjusted_seconds(_recommendation), Benchmark.adjusted_seconds(saved_round)]
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or _recommendation.is_empty():

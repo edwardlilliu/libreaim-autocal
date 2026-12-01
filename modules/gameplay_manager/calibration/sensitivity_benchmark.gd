@@ -34,6 +34,11 @@ static func scale_rates(rates: Vector2, horizontal: float) -> Vector2:
 	var speed := resolve_speed(horizontal)
 	return Vector2(speed, clampf(rates.y * speed / rates.x, MIN_SPEED, MAX_SPEED))
 
+static func turn_around_hint(horizontal_speed: float) -> String:
+	var seconds := String.num(180.0 / resolve_speed(horizontal_speed), 2).trim_suffix(".0")
+	var unit := "second" if seconds == "1" else "seconds"
+	return "Hold the left stick all the way to either side to turn around (180°) in %s %s." % [seconds, unit]
+
 static func candidates(baseline: float) -> Array[float]:
 	var values: Array[float] = []
 	baseline = resolve_speed(baseline)

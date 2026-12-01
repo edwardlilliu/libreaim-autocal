@@ -11,7 +11,7 @@ layout_mode = 2
 
 [node name="Label" type="Label" parent="Yaw"]
 size_flags_horizontal = 3
-text = "Horizontal turn speed"
+text = "Turn left / right"
 
 [node name="YawValue" type="Label" parent="Yaw"]
 unique_name_in_owner = true
@@ -23,12 +23,16 @@ custom_minimum_size = Vector2(265, 30)
 step = 0.1
 scrollable = false
 
+[node name="TurnAround" type="Label" parent="."]
+unique_name_in_owner = true
+autowrap_mode = 3
+
 [node name="Pitch" type="HBoxContainer" parent="."]
 layout_mode = 2
 
 [node name="Label" type="Label" parent="Pitch"]
 size_flags_horizontal = 3
-text = "Vertical turn speed"
+text = "Look up / down"
 
 [node name="PitchValue" type="Label" parent="Pitch"]
 unique_name_in_owner = true
