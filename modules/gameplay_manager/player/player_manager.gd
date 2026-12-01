@@ -34,6 +34,10 @@ var controller_sensitivity_override: float = -1.0
 ## Temporary deadzone profile for controller_only mode. When empty, the saved
 ## profile for that controller is used, as in normal Play.
 var controller_deadzone_profile: Dictionary = {}
+## curve calculation
+var curve_recording_enabled: bool = false
+var curve_samples: Array[Dictionary] = []
+var _curve_recording_start_usec: int = 0
 
 func _ready() -> void:
 	_camera.fov = SaveManager.settings.get_data("video", "fov")
@@ -103,10 +107,31 @@ func _get_mouse_sensitivity() -> float:
 
 func _handle_joypad_rotation(delta: float) -> void:
 	var joypad_dir := _get_controller_look()
+
+	var speed := controller_sensitivity_override if controller_sensitivity_override > 0 else get_controller_sensitivity()
+
+	var yaw_before := rotation.y
+	var pitch_before := _camera.rotation.x
+
 	if joypad_dir.length() > 0:
-		var speed := controller_sensitivity_override if controller_sensitivity_override > 0 else get_controller_sensitivity()
 		rotate_y(-joypad_dir.x * deg_to_rad(speed) * delta)
 		_rotate_camera(-joypad_dir.y * deg_to_rad(speed) * delta)
+
+	if curve_recording_enabled and controller_only:
+		var raw_input := _read_controller_stick(controller_device)
+
+		curve_samples.append({
+			"time": float(Time.get_ticks_usec() - _curve_recording_start_usec) / 1000000.0,
+			"raw_x": raw_input.x,
+			"raw_y": raw_input.y,
+			"processed_x": joypad_dir.x,
+			"processed_y": joypad_dir.y,
+			"yaw_before": yaw_before,
+			"yaw_after": rotation.y,
+			"pitch_before": pitch_before,
+			"pitch_after": _camera.rotation.x,
+			"sensitivity": speed
+		})
 
 ## Right-stick aim, through the saved calibration when one matches
 func _get_controller_look() -> Vector2:
@@ -268,3 +293,15 @@ func _create_bullet_hole(target: Node3D) -> void:
 			bullet_hole_instance.global_position + _raycast.get_collision_normal(),
 			Vector3.FORWARD
 		)
+
+## Starts collecting joystick response measurements.
+func start_curve_recording() -> void:
+	curve_samples.clear()
+	_curve_recording_start_usec = Time.get_ticks_usec()
+	curve_recording_enabled = true
+
+
+## Stops collecting measurements and returns the recorded samples.
+func stop_curve_recording() -> Array[Dictionary]:
+	curve_recording_enabled = false
+	return curve_samples.duplicate(true)		

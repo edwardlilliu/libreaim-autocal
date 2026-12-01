@@ -18,6 +18,7 @@ var _queue: Array[Dictionary] = []
 var _index: int = 0
 var _search_results: Array[Dictionary] = []
 var _validation_results: Array[Dictionary] = []
+var _curve_trial_samples: Array[Dictionary] = []
 var _recommendation: Dictionary = {}
 var _validated: bool = false
 var _validation: bool = false
@@ -223,6 +224,7 @@ func _begin_session() -> void:
 	_queue.clear()
 	_search_results.clear()
 	_validation_results.clear()
+	_curve_trial_samples.clear()
 	_recommendation = {}
 	_validated = false
 	_validation = false
@@ -274,6 +276,8 @@ func _start_round() -> void:
 	_player.controller_only = true
 	_player.controller_device = _device
 	_player.controller_sensitivity_override = float(_queue[_index].speed)
+	if not _practice:
+	_player.start_curve_recording()
 	_player.shooted.connect(_on_shot)
 	_scenario.target_hitted.connect(_on_hit)
 	_elapsed = 0
@@ -327,6 +331,16 @@ func _finish_round() -> void:
 	# A disconnect/cancel between the signal and deferred callback invalidates it.
 	if _phase != Phase.RUNNING:
 		return
+	var curve_samples: Array[Dictionary] = []
+
+if not _practice and is_instance_valid(_player):
+	curve_samples = _player.stop_curve_recording()
+
+	_curve_trial_samples.append({
+		"speed": float(_queue[_index].speed),
+		"validation": _validation,
+		"samples": curve_samples
+	})
 	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times, _device_name, _device_guid)
 	_clear_round()
 	if _practice:
@@ -450,6 +464,8 @@ func _interrupt(message: String) -> void:
 
 func _clear_round() -> void:
 	_round_active = false
+	if is_instance_valid(_player) and _player.curve_recording_enabled:
+	_player.stop_curve_recording()
 	if is_instance_valid(_scenario):
 		_scenario.process_mode = Node.PROCESS_MODE_DISABLED
 		remove_child(_scenario)
