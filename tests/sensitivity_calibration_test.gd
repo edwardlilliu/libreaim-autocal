@@ -27,22 +27,22 @@ func measurement(speed: float, seconds: float, shots: int = 9, hits: int = 9) ->
 	var times: Array[float] = []
 	return Benchmark.result(speed, seconds, shots, hits, times)
 
-## Send a real Godot axis event. Measure the player's yaw at a fixed delta,
-## then release the virtual stick before the next frame.
-func quarter_second_turn(player, device: int, strength: float = 1.0) -> float:
+func set_axis(device: int, axis: JoyAxis, strength: float) -> void:
 	var motion := InputEventJoypadMotion.new()
 	motion.device = device
-	motion.axis = JOY_AXIS_RIGHT_X
+	motion.axis = axis
 	motion.axis_value = strength
 	Input.parse_input_event(motion)
 	Input.flush_buffered_events()
+
+## Send a real Godot axis event. Measure the player's yaw at a fixed delta,
+## then release the virtual stick before the next frame.
+func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAxis = JOY_AXIS_LEFT_X) -> float:
+	set_axis(device, axis, strength)
 	var initial: float = player.rotation.y
 	player._process(0.25)
 	var degrees := rad_to_deg(angle_difference(initial, player.rotation.y))
-	var release := motion.duplicate() as InputEventJoypadMotion
-	release.axis_value = 0.0
-	Input.parse_input_event(release)
-	Input.flush_buffered_events()
+	set_axis(device, axis, 0.0)
 	return -degrees
 
 func run() -> void:
@@ -105,6 +105,7 @@ func run() -> void:
 		flow._player._input(mouse)
 		check(flow._player.rotation.is_equal_approx(old_rotation), "mouse cannot contaminate benchmark")
 		if rounds == 0:
+			check(is_zero_approx(quarter_second_turn(flow._player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim during calibration")
 			flow._pause_round()
 			var elapsed: float = flow._elapsed
 			flow._process(5.0)
@@ -202,6 +203,16 @@ func verify_reload() -> void:
 	await settle()
 	var player = current_scene._scenario.get_player()
 	var applied_turn := quarter_second_turn(player, 12)
+	check(is_zero_approx(quarter_second_turn(player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim in Play")
+	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
+	check(player._get_movement_input().is_zero_approx(), "aiming leaves movement centered")
+	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
+	set_axis(12, JOY_AXIS_RIGHT_Y, -1.0)
+	check(player._get_movement_input().is_equal_approx(Vector2.UP), "right stick moves forward")
+	set_axis(12, JOY_AXIS_RIGHT_Y, 0.0)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	check(not current_scene._timer.is_stopped(), "RT fires the first shot and starts normal Play")
 	check(is_equal_approx(applied_turn, 30.0), "reloaded 120 degrees/s recommendation turns 30 degrees in Play")
 	print("Applied recommendation in Play: %.2f degrees in 0.25 s" % applied_turn)
 	var controls = current_scene.find_child("ControllerSpeed", true, false)
@@ -215,5 +226,18 @@ func verify_reload() -> void:
 		saves.settings.load_data()
 		check(saves.settings.get_data("controls", "controller_sensitivity") == 60.0, "manual Controls value survives reload")
 		check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "manual change clears superseded recommendation metadata")
+	global.current_scenario = global.scenarios["tracking"]
+	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
+	await settle()
+	player = current_scene._scenario.get_player()
+	var shots: Array[int] = [0]
+	player.shooted.connect(func(): shots[0] += 1)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	player._process(0.11)
+	player._process(0.11)
+	check(shots[0] == 2, "holding RT sustains fire in Tracking")
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	player._process(0.11)
+	check(shots[0] == 2, "releasing RT stops sustained fire")
 	print("SENSITIVITY RELOAD TESTS: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)

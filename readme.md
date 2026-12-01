@@ -4,7 +4,7 @@ A free and open source FPS aim trainer, made with Godot 4.
 
 ## Controller sensitivity calibration
 
-Open `project.godot` in Godot 4.7 and run the project. Choose **Auto Calibrate → Controller Sensitivity → Calibrate** to compare turn speeds with a controller. The benchmark scores time and misses, checks a winning speed on fresh targets and lets you select **Apply recommendation**. View or edit the saved turn speed under **Settings → Controls** in the main menu or during Play. **Controller Aim Test** is a practice drill.
+Open `project.godot` in Godot 4.7 and run the project. Aim with the left stick, fire with the right trigger (RT/R2), and move with the right stick in scenarios that allow movement. Choose **Auto Calibrate → Controller Sensitivity → Calibrate** to compare turn speeds with a controller. The benchmark scores time and misses, checks a winning speed on fresh targets and lets you select **Apply recommendation**. View or edit the saved turn speed under **Settings → Controls** in the main menu or during Play. **Controller Aim Test** is a practice drill.
 
 See [the calibration guide](docs/sensitivity-calibration.md) for the selection rules, limitations, and test instructions.
 

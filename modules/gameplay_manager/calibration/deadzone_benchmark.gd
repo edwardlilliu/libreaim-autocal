@@ -73,11 +73,11 @@ static func read_inputs(device: int) -> Dictionary:
 		"rt": Input.get_joy_axis(device, JOY_AXIS_TRIGGER_RIGHT),
 	}
 
-## Right stick, which aims
+## Physical right stick, used for movement
 static func read_stick(device: int) -> Vector2:
 	return Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y))
 
-## Left stick, which moves
+## Physical left stick, used for aiming
 static func read_left_stick(device: int) -> Vector2:
 	return Vector2(Input.get_joy_axis(device, JOY_AXIS_LEFT_X), Input.get_joy_axis(device, JOY_AXIS_LEFT_Y))
 

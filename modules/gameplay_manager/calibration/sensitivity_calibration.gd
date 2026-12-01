@@ -156,7 +156,7 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Find your controller sensitivity", "Compare your saved turn speed with alternatives. A winning speed gets a second round on fresh targets before you choose whether to save it.")
+	_clear_screen("Find your controller sensitivity", "Each round changes how fast the camera turns for the same stick tilt. Aim for the targets at each speed so we can compare your time and misses.")
 	_label("Current speed: %.1f°/s  •  Mouse sensitivity stays separate" % _baseline, 24, ACCENT)
 	var row := _buttons()
 	_device_picker = OptionButton.new()
@@ -175,7 +175,7 @@ func _show_setup(message: String = "") -> void:
 	manual_row.add_child(_manual_speed)
 	_button(manual_row, "Save manual setting", _save_manual)
 	_button(manual_row, "Use default (180°/s)", _reset_speed)
-	_label("Use the right stick to aim and your mapped shoot button (default: right shoulder). Each measured round has 9 targets, after 3 practice targets. Only the selected controller counts.", 20)
+	_label("Aim with the left stick. Squeeze the right trigger (RT/R2) once per shot. Each speed gets 3 practice targets and 9 scored targets. A better speed gets a second comparison on fresh targets.", 20)
 	_status = _label(message, 20, ACCENT)
 	var actions := _buttons()
 	_start_button = _button(actions, "Start calibration", _begin_session, true)
@@ -246,9 +246,14 @@ func _show_ready() -> void:
 	var name := "Validation" if _validation else "Benchmark"
 	var description := "Fresh targets compare your current speed with the candidate." if _validation else "Compare different speeds with the same target sizes and stage rules."
 	_clear_screen("%s • round %d of %d" % [name, _index + 1, _queue.size()], description)
-	_label("Trial speed: %.1f°/s" % float(_queue[_index].speed), 30, ACCENT)
+	var speed := float(_queue[_index].speed)
+	var comparison := "your saved speed"
+	if not is_equal_approx(speed, _baseline):
+		var percent := absf(speed / _baseline - 1.0) * 100.0
+		comparison = "%.0f%% %s than your saved speed" % [percent, "faster" if speed > _baseline else "slower"]
+	_label("Trial speed: %.1f°/s (%s)" % [speed, comparison], 30, ACCENT)
 	_label("3 practice targets" if _practice else "9 measured targets", 28)
-	_label("Aim with the right stick. Hit each target using your shoot button. Targets move from wide flicks to smaller movements. Press Esc or the controller Back/Select button to pause.", 22)
+	_label("Aim with the left stick and fire with RT/R2. Wide targets test how quickly you turn. Targets near the crosshair test small corrections. Press Esc or Back/Select to pause.", 22)
 	_label("Practice is not scored. Your saved sensitivity is unchanged." if _practice else "The clock starts when you press Begin. Accuracy and completion time both count.", 20)
 	var actions := _buttons()
 	_button(actions, "Begin practice" if _practice else "Begin measured round", _start_round, true).grab_focus()
@@ -427,6 +432,7 @@ func _apply_recommendation() -> void:
 	var err := SaveManager.save_controller_sensitivity(speed, {
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
+		"aim_stick": "left",
 		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
 		"search": _search_results.duplicate(true), "validation": _validation_results.duplicate(true),
 		"seed": _session_seed, "validated": true,

@@ -1,6 +1,6 @@
 # Sensitivity calibration: initial benchmark
 
-Open **Auto Calibrate → Controller Sensitivity → Calibrate**. Connect a controller, then start calibration. Manual controller sensitivity can also be saved on this screen. **Use default (180°/s)** restores a starting speed that turns halfway around in one second at full right-stick deflection. Controller speed is independent of mouse sensitivity.
+Open **Auto Calibrate → Controller Sensitivity → Calibrate**. Connect a controller, then start calibration. Manual controller sensitivity can also be saved on this screen. **Use default (180°/s)** restores a starting speed that turns halfway around in one second at full left-stick deflection. Controller speed is independent of mouse sensitivity.
 
 ## Flow
 
@@ -16,7 +16,7 @@ Up to 60 targets are required across three search blocks and two validation bloc
 ## Input, measurement, and interruption rules
 
 - Only the selected controller supplies aim and shots during calibration. Mouse/keyboard aiming is ignored. These trials use the saved [deadzone calibration](deadzone-calibration.md) for that controller, as normal Play does, so stick drift doesn't skew the measurement; a controller without one keeps the default look deadzone.
-- The shoot action uses the project's mapping (right shoulder by default). Esc or controller Back/Select pauses. Losing window focus also pauses.
+- Aim with the left stick and fire with the right trigger (RT/R2). A squeeze counts once in single-shot rounds. The Tracking scenario supports sustained fire while the trigger is held. Esc or controller Back/Select pauses. Losing window focus also pauses.
 - Each measured timer starts when Begin is pressed, including acquisition of the first target. Paused time is excluded. Hits, shots, accuracy, total elapsed time, and acquisition intervals are recorded.
 - Every block has a 75-second limit. A timeout or selected-controller disconnect invalidates the current run. Restart through setup rather than resuming partial measurements after reconnection.
 - Candidate settings exist only on the temporary player instance. Ordinary Play reads the saved independent `controls/controller_sensitivity` value.
@@ -46,7 +46,7 @@ Manual acceptance check:
 1. Without a controller, Start is disabled and connection instructions are visible.
 2. With a controller, complete practice and measurement blocks. Verify aiming speed differs between candidates, mouse input does not move the camera, and stage progress is readable.
 3. Pause and resume; disconnect and restart; confirm no unwanted settings changes.
-4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the right stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
+4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the left stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
 5. Run the original Controller Aim Test and normal training modes to check for regressions.
 
 During baseline review, the existing humanoid glTF import produced a texture-index error, and the dummy renderer reported resource allocations at exit. These pre-existing diagnostics are separate from calibration assertions. Real-renderer preview of the new flow was also checked.
