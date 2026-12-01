@@ -78,8 +78,8 @@ func run() -> void:
 	viewport.size = Vector2i(1920, 1080)
 	flow._device = 12
 	flow._baseline = 180.0
-	flow._queue.assign([{"speed": 180.0, "seed": 4815}, {"speed": 216.0, "seed": 4815}])
-	flow._practice = false
+	flow._speeds.assign([180.0, 216.0])
+	flow._session_seed = 4815
 	flow._start_round()
 	await settle()
 	flow._player._movement_enabled = false
@@ -135,11 +135,10 @@ func run() -> void:
 	for hit in range(2, Benchmark.TARGET_COUNT):
 		check(flow._spawner._stage_index == hit / Benchmark.HITS_PER_STAGE, "real shots progress through stage for hit %d" % hit)
 		await shoot_target(flow, 0.0)
-	check(flow._search_results.size() == 1, "nine real hits complete the measured round")
+	check(flow._search_results.size() == 1, "three real hits complete the measured round")
 	if flow._search_results.size() == 1:
-		check(flow._search_results[0].hits == 9 and flow._search_results[0].shots == 10, "measurement records real hits and misses")
-		check(is_equal_approx(flow._search_results[0].accuracy, 0.9), "measurement accuracy reflects actual raycast results")
-	flow._start_round()
+		check(flow._search_results[0].hits == 3 and flow._search_results[0].shots == 4, "measurement records real hits and misses")
+		check(is_equal_approx(flow._search_results[0].accuracy, 0.75), "measurement accuracy reflects actual raycast results")
 	await settle()
 	for i in range(3):
 		check(is_equal_approx(flow._spawner.stages[i].target_radius, measured_radii[i]), "candidate %d uses the same target geometry" % i)

@@ -11,10 +11,10 @@ const DEFAULT_SPEED: float = 180.0
 const TARGET_RADIUS_RATIO: float = 0.035
 const MIN_IMPROVEMENT: float = 0.05
 const MAX_EXTRA_SHOTS: int = 1
-const HITS_PER_STAGE: int = 3
+const HITS_PER_STAGE: int = 1
 const TARGET_COUNT: int = HITS_PER_STAGE * 3
-const ROUND_TIMEOUT: float = 75.0
-const VERSION: int = 3
+const ROUND_TIMEOUT: float = 10.0
+const VERSION: int = 4
 
 static func resolve_speed(value: Variant) -> float:
 	if not (value is float or value is int) or not is_finite(float(value)) or float(value) <= 0.0:
@@ -49,7 +49,7 @@ static func result(speed: float, elapsed: float, shots: int, hits: int, times: A
 		"completed": completed
 	}
 
-## For completed rounds only. Nine hits in ten shots costs 10/9 of the elapsed time.
+## For completed rounds only. Three hits in four shots costs 4/3 of the elapsed time.
 static func adjusted_seconds(entry: Dictionary) -> float:
 	return float(entry.seconds) / float(entry.accuracy)
 

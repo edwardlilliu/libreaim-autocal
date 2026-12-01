@@ -23,7 +23,7 @@ func settle() -> void:
 	await process_frame
 	await process_frame
 
-func measurement(speed: float, seconds: float, shots: int = 9, hits: int = 9) -> Dictionary:
+func measurement(speed: float, seconds: float, shots: int = 3, hits: int = 3) -> Dictionary:
 	var times: Array[float] = []
 	return Benchmark.result(speed, seconds, shots, hits, times)
 
@@ -47,28 +47,26 @@ func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAx
 
 func run() -> void:
 	Flow = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
-	var original := measurement(100, 20)
-	var faster := measurement(120, 17)
+	var original := measurement(100, 6)
+	var faster := measurement(120, 5)
 	check(Benchmark.improves(faster, original), "faster accurate candidate wins")
-	check(not Benchmark.improves(measurement(120, 17, 12), original), "accuracy loss rejects candidate")
-	check(not Benchmark.improves(measurement(120, 19.5), original), "small gain keeps baseline")
-	check(not Benchmark.improves(measurement(120, 10, 8, 8), original), "incomplete round rejected")
+	check(not Benchmark.improves(measurement(120, 5.8), original), "small gain keeps baseline")
+	check(not Benchmark.improves(measurement(120, 3, 2, 2), original), "incomplete round rejected")
 	check(not Benchmark.improves(measurement(120, 0), original), "zero-time round rejected")
-	check(not Benchmark.improves(measurement(120, 76), original), "timeout rejected")
-	check(not Benchmark.improves(measurement(120, 17, 0), original), "missing shot data rejected")
-	var results: Array[Dictionary] = [measurement(80, 24), faster, original]
+	check(not Benchmark.improves(measurement(120, 10.1), original), "timeout rejected")
+	check(not Benchmark.improves(measurement(120, 5, 0), original), "missing shot data rejected")
+	var results: Array[Dictionary] = [measurement(80, 7), faster, original]
 	check(Benchmark.choose(results, 100).speed == 120, "choose independent of trial order")
 	check(Benchmark.choose(results, 90).is_empty(), "missing baseline rejects recommendation")
 	check(Benchmark.candidates(1) == [1.0, 144.0, 216.0], "very low baseline includes usable alternatives")
 	check(Benchmark.candidates(720).size() == 2, "upper boundary candidates deduplicated")
-	check(not Benchmark.improves(measurement(120, 21), original), "failed holdout does not validate")
-	var precise := measurement(80, 20, 9)
-	var less_precise := measurement(100, 20, 12)
+	var precise := measurement(80, 6)
+	var less_precise := measurement(100, 6, 5)
 	check(Benchmark.improves(precise, less_precise), "fewer misses at the same pace can recommend a lower sensitivity")
-	check(Benchmark.improves(measurement(120, 16, 10), original), "a large time gain can offset one extra miss")
-	check(not Benchmark.improves(measurement(120, 19, 10), original), "a marginal time gain cannot offset one extra miss")
-	check(not Benchmark.improves(measurement(120, 10, 12), original), "large accuracy loss cannot win by rushing")
-	var competing: Array[Dictionary] = [less_precise, measurement(120, 18, 11), precise]
+	check(Benchmark.improves(measurement(120, 4, 4), original), "a large time gain can offset one extra miss")
+	check(not Benchmark.improves(measurement(120, 5, 4), original), "a marginal time gain cannot offset one extra miss")
+	check(not Benchmark.improves(measurement(120, 2, 5), original), "large accuracy loss cannot win by rushing")
+	var competing: Array[Dictionary] = [less_precise, measurement(120, 5, 4), precise]
 	check(Benchmark.choose(competing, 100).speed == 80, "ranks eligible candidates by accuracy-adjusted time")
 	var saves = root.get_node("SaveManager")
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
@@ -86,18 +84,14 @@ func run() -> void:
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
 	flow._show_setup()
 	flow._device = 12
-	flow._baseline = 100.0
-	flow._session_seed = 12345
-	flow._queue.assign([{"speed": 100.0, "seed": 12345}, {"speed": 80.0, "seed": 12345}, {"speed": 120.0, "seed": 12345}])
-	flow._show_ready()
+	flow._start_comparison()
 	var rounds := 0
-	while flow._phase != Flow.Phase.RESULTS and rounds < 12:
-		flow._start_round()
+	while flow._phase == Flow.Phase.RUNNING and rounds < 3:
 		await settle()
 		check(is_instance_valid(flow._player), "round creates player")
 		check(flow._player.controller_only, "benchmark accepts only selected controller")
-		check(is_equal_approx(flow._player.controller_sensitivity_override, float(flow._queue[flow._index].speed)), "trial speed applied temporarily")
-		check(is_equal_approx(quarter_second_turn(flow._player, 12), float(flow._queue[flow._index].speed) / 4.0), "trial speed changes measured camera yaw")
+		check(is_equal_approx(flow._player.controller_sensitivity_override, float(flow._speeds[flow._index])), "trial speed applied temporarily")
+		check(is_equal_approx(quarter_second_turn(flow._player, 12), float(flow._speeds[flow._index]) / 4.0), "trial speed changes measured camera yaw")
 		check(is_zero_approx(quarter_second_turn(flow._player, 13)), "second controller cannot aim during the trial")
 		var mouse := InputEventMouseMotion.new()
 		mouse.screen_relative = Vector2(80, 0)
@@ -112,11 +106,9 @@ func run() -> void:
 			check(flow._elapsed == elapsed and flow._phase == Flow.Phase.PAUSED, "paused time excluded")
 			flow._resume_round()
 			check(flow._phase == Flow.Phase.RUNNING, "resume restores round")
-		var total := 3 if flow._practice else Benchmark.TARGET_COUNT
-		var speed: float = flow._queue[flow._index].speed
-		var duration := 17.0 if is_equal_approx(speed, 120.0) else (24.0 if is_equal_approx(speed, 80.0) else 20.0)
-		if flow._validation:
-			duration = 16.0 if is_equal_approx(speed, 120.0) else 20.0
+		var total := Benchmark.TARGET_COUNT
+		var speed: float = flow._speeds[flow._index]
+		var duration := 5.0 if is_equal_approx(speed, 120.0) else (7.0 if is_equal_approx(speed, 80.0) else 6.0)
 		for hit in range(total):
 			flow._elapsed = duration * (hit + 1.0) / total
 			flow._player.shooted.emit()
@@ -124,16 +116,16 @@ func run() -> void:
 			await settle()
 		check(saves.settings.get_data("controls", "controller_sensitivity") == 100.0, "trial never changes saved setting")
 		rounds += 1
-	check(rounds == 10, "3 search and 2 holdout rounds, each with practice")
-	check(flow._search_results.size() == 3 and flow._validation_results.size() == 2, "search and holdout measurements separate")
-	check(flow._validated and flow._recommendation.speed == 120, "full flow validates winning candidate")
+	check(rounds == 3 and flow._phase == Flow.Phase.RESULTS, "reaches results in three automatic rounds")
+	check(flow._search_results.size() == 3 and rounds * Benchmark.TARGET_COUNT == 9, "at most nine targets in total")
+	check(flow._recommendation.speed == 120, "quick comparison selects winning candidate")
 	var apply_button: Button = flow._body.find_children("*", "Button", true, false)[0]
 	check(apply_button.text == "Apply recommendation", "results show the Apply action")
 	apply_button.pressed.emit()
 	check(saves.settings.get_data("controls", "controller_sensitivity") == 120.0, "apply persists winner")
 	check("100.0°/s → 120.0°/s" in flow._status.text, "confirmation shows old and new speeds even without hardware")
 	var profile: Dictionary = saves.settings.get_data("controls", "sensitivity_profile")
-	check(profile.validated and profile.validation.size() == 2, "profile retains validation evidence")
+	check(profile.method == "quick_comparison" and not profile.validated and profile.search.size() == 3, "profile identifies quick-test evidence")
 	var original_path: String = saves.settings._path
 	saves.settings._path = "user://missing-save-directory/settings.cfg"
 	check(saves.save_controller_sensitivity(42.0) != OK, "reports a failed controller settings write")
@@ -142,15 +134,8 @@ func run() -> void:
 	saves.settings._path = original_path
 	saves.settings.load_data()
 	check(saves.settings.get_data("controls", "controller_sensitivity") == 120.0, "applied setting survives reload from disk")
-	flow._baseline = 100.0
-	flow._validation_results.assign([measurement(100, 20), measurement(120, 22)])
-	flow._evaluate_validation()
-	check(not flow._validated and flow._phase == Flow.Phase.RESULTS, "failed holdout shows no recommendation")
 	var before: float = saves.settings.get_data("controls", "controller_sensitivity")
-	flow._queue.assign([{"speed": 140.0, "seed": 12}])
-	flow._index = 0
-	flow._practice = true
-	flow._start_round()
+	flow._start_comparison()
 	await settle()
 	flow._on_controller_changed(9, false)
 	check(flow._phase == Flow.Phase.RUNNING, "unrelated controller disconnect does not stop trial")
@@ -159,14 +144,17 @@ func run() -> void:
 	check(saves.settings.get_data("controls", "controller_sensitivity") == before, "disconnect preserves saved setting")
 	flow._cancel()
 	check(flow._phase == Flow.Phase.SETUP, "cancel returns to setup")
-	flow._start_round()
-	await settle()
-	flow._process(76.0)
-	check(flow._phase == Flow.Phase.INTERRUPTED, "timeout interrupts instead of recommending")
-	flow._validated = false
-	flow._recommendation = faster
+	flow._start_comparison()
+	for index in 3:
+		await settle()
+		check(flow._index == index and flow._phase == Flow.Phase.RUNNING, "timeout advances to the next speed")
+		flow._process(10.0)
+		await settle()
+	check(flow._phase == Flow.Phase.RESULTS and flow._recommendation.is_empty(), "zero hits reaches results within 30 seconds")
+	for entry in flow._search_results:
+		check(entry.seconds == 10.0 and not entry.valid, "a timed-out speed is recorded and excluded")
 	flow._apply_recommendation()
-	check(saves.settings.get_data("controls", "controller_sensitivity") == before, "unvalidated recommendation cannot be applied")
+	check(saves.get_controller_sensitivity() == before, "timeouts preserve the saved value")
 	flow._clear_round()
 	flow.queue_free()
 	await settle()
@@ -196,7 +184,7 @@ func verify_reload() -> void:
 	var saves = root.get_node("SaveManager")
 	var global = root.get_node("Global")
 	var profile: Dictionary = saves.settings.get_data("controls", "sensitivity_profile", {})
-	check(profile.get("validated", false) and profile.get("recommended_speed") == 120.0,
+	check(profile.get("method") == "quick_comparison" and profile.get("recommended_speed") == 120.0,
 		"approved recommendation is present after a full restart")
 	global.current_scenario = global.scenarios["random"]
 	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)

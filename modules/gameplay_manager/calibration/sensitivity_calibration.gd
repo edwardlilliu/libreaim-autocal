@@ -1,5 +1,5 @@
 extends Node3D
-## Controller-only sensitivity search with separate validation and explicit apply.
+## Short, controller-only comparison of turn speeds with explicit apply.
 ## The existing aim-test scenario supplies its targets; ordinary Play is unchanged.
 
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
@@ -7,22 +7,18 @@ const Crosshair = preload("res://modules/shared/crosshair.gd")
 const AIM_SCENE = preload("res://assets/default_data/custom_resources/calibrations/aim_test/scenario.tscn")
 const ACCENT := Color("a8e6cf")
 
-enum Phase { SETUP, READY, RUNNING, PAUSED, RESULTS, INTERRUPTED }
+enum Phase { SETUP, RUNNING, PAUSED, RESULTS, INTERRUPTED }
 var _phase: Phase = Phase.SETUP
 var _previous_scenario: Dictionary
 var _baseline: float
 var _device: int = -1
 var _device_name: String = ""
 var _device_guid: String = ""
-var _queue: Array[Dictionary] = []
+var _speeds: Array[float] = []
 var _index: int = 0
 var _search_results: Array[Dictionary] = []
-var _validation_results: Array[Dictionary] = []
 var _curve_trial_samples: Array[Dictionary] = []
 var _recommendation: Dictionary = {}
-var _validated: bool = false
-var _validation: bool = false
-var _practice: bool = true
 var _round_active: bool = false
 var _elapsed: float = 0.0
 var _shots: int = 0
@@ -156,7 +152,7 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Find your controller sensitivity", "Each round changes how fast the camera turns for the same stick tilt. Aim for the targets at each speed so we can compare your time and misses.")
+	_clear_screen("Find your controller sensitivity", "Try up to three turn speeds. Each gets three targets or ten seconds, whichever comes first.")
 	_label("Current speed: %.1f°/s  •  Mouse sensitivity stays separate" % _baseline, 24, ACCENT)
 	var row := _buttons()
 	_device_picker = OptionButton.new()
@@ -175,10 +171,10 @@ func _show_setup(message: String = "") -> void:
 	manual_row.add_child(_manual_speed)
 	_button(manual_row, "Save manual setting", _save_manual)
 	_button(manual_row, "Use default (180°/s)", _reset_speed)
-	_label("Aim with the left stick. Squeeze the right trigger (RT/R2) once per shot. Each speed gets 3 practice targets and 9 scored targets. A better speed gets a second comparison on fresh targets.", 20)
+	_label("Aim with the left stick and fire with RT/R2. Speeds switch automatically. We compare your time and misses. Esc or Back pauses.", 20)
 	_status = _label(message, 20, ACCENT)
 	var actions := _buttons()
-	_start_button = _button(actions, "Start calibration", _begin_session, true)
+	_start_button = _button(actions, "Start quick test", _begin_session, true)
 	_button(actions, "Back to menu", _back)
 	_refresh_controllers()
 	if not _start_button.disabled:
@@ -225,39 +221,18 @@ func _begin_session() -> void:
 		return
 	_device_name = Input.get_joy_name(_device)
 	_device_guid = Input.get_joy_guid(_device)
+	_start_comparison()
+
+func _start_comparison() -> void:
 	_baseline = _saved_speed()
 	_session_seed = randi_range(1, 100000000)
-	_queue.clear()
 	_search_results.clear()
-	_validation_results.clear()
 	_curve_trial_samples.clear()
 	_recommendation = {}
-	_validated = false
-	_validation = false
-	for speed in Benchmark.candidates(_baseline):
-		_queue.append({"speed": speed, "seed": _session_seed})
-	_queue.shuffle()
+	_speeds = Benchmark.candidates(_baseline)
+	_speeds.shuffle()
 	_index = 0
-	_practice = true
-	_show_ready()
-
-func _show_ready() -> void:
-	_phase = Phase.READY
-	var name := "Validation" if _validation else "Benchmark"
-	var description := "Fresh targets compare your current speed with the candidate." if _validation else "Compare different speeds with the same target sizes and stage rules."
-	_clear_screen("%s • round %d of %d" % [name, _index + 1, _queue.size()], description)
-	var speed := float(_queue[_index].speed)
-	var comparison := "your saved speed"
-	if not is_equal_approx(speed, _baseline):
-		var percent := absf(speed / _baseline - 1.0) * 100.0
-		comparison = "%.0f%% %s than your saved speed" % [percent, "faster" if speed > _baseline else "slower"]
-	_label("Trial speed: %.1f°/s (%s)" % [speed, comparison], 30, ACCENT)
-	_label("3 practice targets" if _practice else "9 measured targets", 28)
-	_label("Aim with the left stick and fire with RT/R2. Wide targets test how quickly you turn. Targets near the crosshair test small corrections. Press Esc or Back/Select to pause.", 22)
-	_label("Practice is not scored. Your saved sensitivity is unchanged." if _practice else "The clock starts when you press Begin. Accuracy and completion time both count.", 20)
-	var actions := _buttons()
-	_button(actions, "Begin practice" if _practice else "Begin measured round", _start_round, true).grab_focus()
-	_button(actions, "Cancel calibration", _cancel)
+	_start_round()
 
 func _start_round() -> void:
 	if not _selected_controller_connected():
@@ -271,13 +246,12 @@ func _start_round() -> void:
 	_scenario.remove_child(old_hud)
 	old_hud.free()
 	_spawner = _scenario.get_node("CalibrationTargetSpawner")
-	_spawner.sequence_seed = int(_queue[_index].seed) + (7 if _practice else 0)
+	_spawner.sequence_seed = _session_seed
 	for i in range(_spawner.stages.size()):
 		_spawner.stages[i] = _spawner.stages[i].duplicate()
-		_spawner.stages[i].hits_required = 1 if _practice else Benchmark.HITS_PER_STAGE
+		_spawner.stages[i].hits_required = Benchmark.HITS_PER_STAGE
 		_spawner.stages[i].target_radius = maxf(_spawner.stages[i].target_radius,
 			_spawner.stages[i].target_distance * Benchmark.TARGET_RADIUS_RATIO)
-	_spawner.stage_started.connect(_on_stage_started)
 	_spawner.finished.connect(_on_finished)
 	_spawner.ui_areas_provider = _covered_areas
 	_scenario.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -286,9 +260,8 @@ func _start_round() -> void:
 	_player = _scenario.get_player()
 	_player.controller_only = true
 	_player.controller_device = _device
-	_player.controller_sensitivity_override = float(_queue[_index].speed)
-	if not _practice:
-		_player.start_curve_recording()
+	_player.controller_sensitivity_override = _speeds[_index]
+	_player.start_curve_recording()
 	_player.shooted.connect(_on_shot)
 	_scenario.target_hitted.connect(_on_hit)
 	_elapsed = 0
@@ -309,18 +282,17 @@ func _covered_areas() -> Array[Rect2]:
 func _process(delta: float) -> void:
 	if _phase != Phase.RUNNING or not _round_active:
 		return
-	_elapsed += delta
+	_elapsed = minf(_elapsed + delta, Benchmark.ROUND_TIMEOUT)
 	_update_hud()
 	if _elapsed >= Benchmark.ROUND_TIMEOUT:
-		_interrupt("This round reached the 75-second limit. No recommendation was saved. Try a comfortable manual speed or restart when ready.")
+		_on_finished()
 
 func _update_hud() -> void:
-	var total := 3 if _practice else Benchmark.TARGET_COUNT
-	var stage := maxi(0, _spawner._stage_index) + 1 if is_instance_valid(_spawner) else 1
-	_hud_text.text = "%s • %.1f°/s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", float(_queue[_index].speed), stage, _hits, total, _elapsed]
-
-func _on_stage_started(_stage_index: int, _stage: Resource) -> void:
-	_update_hud()
+	var speed := _speeds[_index]
+	var relative := "saved" if is_equal_approx(speed, _baseline) else ("faster" if speed > _baseline else "slower")
+	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
+	_hud_text.text = "Speed %d of %d   •   %.1f°/s (%s)\n%d/%d targets   •   %d s left\nEsc / Back: pause" % [
+		_index + 1, _speeds.size(), speed, relative, _hits, Benchmark.TARGET_COUNT, remaining]
 
 func _on_shot() -> void:
 	if _round_active and _phase == Phase.RUNNING:
@@ -342,91 +314,45 @@ func _finish_round() -> void:
 	if _phase != Phase.RUNNING:
 		return
 
-	var curve_samples: Array[Dictionary] = []
-
-	if not _practice and is_instance_valid(_player):
-		curve_samples = _player.stop_curve_recording()
-
-		_curve_trial_samples.append({
-			"speed": float(_queue[_index].speed),
-			"validation": _validation,
-			"samples": curve_samples
-		})
-
-	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times, _device_name, _device_guid)
+	var speed := _speeds[_index]
+	_curve_trial_samples.append({"speed": speed, "samples": _player.stop_curve_recording()})
+	_search_results.append(Benchmark.result(speed, _elapsed, _shots, _hits, _times, _device_name, _device_guid))
 	_clear_round()
-
-	if _practice:
-		_practice = false
-		_show_ready()
-		return
-
-	if not result.valid:
-		_interrupt("This round did not produce a complete measurement. Restart calibration; your current setting is unchanged.")
-		return
-
-	if _validation:
-		_validation_results.append(result)
-	else:
-		_search_results.append(result)
-
 	_index += 1
-
-	if _index < _queue.size():
-		_practice = true
-		_show_ready()
-	elif _validation:
-		_evaluate_validation()
-	else:
-		_recommendation = Benchmark.choose(_search_results, _baseline)
-		if _recommendation.is_empty() or is_equal_approx(float(_recommendation.speed), _baseline):
-			_show_results()
-		else:
-			_validation = true
-			_queue = [{"speed": _baseline, "seed": _session_seed + 1001}, {"speed": _recommendation.speed, "seed": _session_seed + 1001}]
-			_queue.shuffle()
-			_index = 0
-			_practice = true
-			_show_ready()
-
-func _evaluate_validation() -> void:
-	var original: Dictionary = {}
-	var candidate: Dictionary = {}
-	for result in _validation_results:
-		if is_equal_approx(float(result.speed), _baseline):
-			original = result
-		else:
-			candidate = result
-	_validated = Benchmark.improves(candidate, original)
+	if _index < _speeds.size():
+		_start_round()
+		return
+	_recommendation = Benchmark.choose(_search_results, _baseline)
+	if not _recommendation.is_empty() and is_equal_approx(_recommendation.speed, _baseline):
+		_recommendation = {}
 	_show_results()
 
 func _show_results(save_error: String = "") -> void:
 	_phase = Phase.RESULTS
-	var description := "No trial beat your saved speed by the required margin. Play will keep using %.1f°/s." % _baseline
-	if _validated:
+	var description := "Quick test complete. We could not establish a better speed. Play keeps %.1f°/s." % _baseline
+	if not _recommendation.is_empty():
 		description = "Apply the recommendation to change Play from %.1f°/s to %.1f°/s." % [_baseline, float(_recommendation.speed)]
-	elif _validation:
-		description = "The candidate won the first comparison but fell short on fresh targets. Play will keep using %.1f°/s." % _baseline
-	_clear_screen("Recommended controller speed" if _validated else "Keep your current speed", description)
-	var results := _validation_results if _validation else _search_results
-	_label("VALIDATION RESULTS" if _validation else "BENCHMARK RESULTS", 18, ACCENT)
-	for entry in results:
+	_clear_screen("Recommended controller speed" if not _recommendation.is_empty() else "Keep your current speed", description)
+	for entry in _search_results:
 		var label := "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial"
+		if not entry.valid:
+			_label("%s  %.1f°/s     %d/%d targets before time ran out" % [label, entry.speed, entry.hits, Benchmark.TARGET_COUNT], 22)
+			continue
 		_label("%s  %.1f°/s     %.2f s     %d/%d hits     %.2f s adjusted" % [label, float(entry.speed), float(entry.seconds), int(entry.hits), int(entry.shots), Benchmark.adjusted_seconds(entry)], 22)
-	_label("Adjusted time is completion time divided by hit accuracy. A speed must lower it by at least 5% with at most one extra miss in both comparisons.", 20)
+	_label("We compare finished rounds with your saved speed. A suggestion needs 5% lower accuracy-adjusted time with at most one extra miss.", 20)
 	if not save_error.is_empty():
 		_label(save_error, 20, ACCENT)
 	var actions := _buttons()
-	if _validated:
+	if not _recommendation.is_empty():
 		_button(actions, "Apply recommendation", _apply_recommendation, true).grab_focus()
 	else:
 		_button(actions, "Keep current", _back, true).grab_focus()
-	if _validated:
+	if not _recommendation.is_empty():
 		_button(actions, "Keep current", _back)
 	_button(actions, "Adjust or retry", _show_setup)
 
 func _apply_recommendation() -> void:
-	if _phase != Phase.RESULTS or not _validated or _recommendation.is_empty():
+	if _phase != Phase.RESULTS or _recommendation.is_empty():
 		return
 	var speed := float(_recommendation.speed)
 	var err := SaveManager.save_controller_sensitivity(speed, {
@@ -434,8 +360,8 @@ func _apply_recommendation() -> void:
 		"controller_name": _device_name, "controller_guid": _device_guid,
 		"aim_stick": "left",
 		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
-		"search": _search_results.duplicate(true), "validation": _validation_results.duplicate(true),
-		"seed": _session_seed, "validated": true,
+		"search": _search_results.duplicate(true), "validation": [],
+		"seed": _session_seed, "validated": false, "method": "quick_comparison",
 	})
 	if err != OK:
 		_show_results("Could not save the recommendation (%s). You can retry Apply." % error_string(err))
@@ -478,7 +404,7 @@ func _selected_controller_connected() -> bool:
 func _on_controller_changed(device: int, connected: bool) -> void:
 	if _phase == Phase.SETUP:
 		_refresh_controllers()
-	elif device == _device and not connected and _phase in [Phase.READY, Phase.RUNNING, Phase.PAUSED]:
+	elif device == _device and not connected and _phase in [Phase.RUNNING, Phase.PAUSED]:
 		_interrupt("Controller disconnected. Reconnect it and restart calibration; no trial settings were saved.")
 
 func _interrupt(message: String) -> void:
