@@ -4,6 +4,8 @@
 [ext_resource type="PackedScene" uid="uid://db0ivgs28q5rr" path="res://modules/shared/settings/slider_setting.tscn" id="2_ktgul"]
 [ext_resource type="LabelSettings" uid="uid://lo2b2eogk1jn" path="res://assets/themes/title_label_settings.tres" id="2_t7tm4"]
 
+[ext_resource type="PackedScene" path="res://modules/shared/settings/controller_look.tscn" id="4_look"]
+
 [node name="Controls" type="VBoxContainer" unique_id=496554936]
 offset_right = 333.0
 offset_bottom = 150.0
@@ -50,14 +52,8 @@ mouse_default_cursor_shape = 16
 theme_override_colors/font_color = Color(0.65882355, 0.65882355, 0.65882355, 1)
 text = "Mouse rotation (rad/pixel)"
 
-[node name="ControllerLabel" type="Label" parent="."]
+[node name="ControllerLook" parent="." instance=ExtResource("4_look")]
 layout_mode = 2
-text = "Controller turn speed at full stick"
-
-[node name="ControllerSpeed" type="SpinBox" parent="."]
-layout_mode = 2
-step = 0.1
-suffix = "°/s"
 
 [node name="ControllerError" type="Label" parent="."]
 visible = false

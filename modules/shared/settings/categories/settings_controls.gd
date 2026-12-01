@@ -10,7 +10,7 @@ const games_sensitivities: Dictionary = {
 
 @onready var game: OptionButton = $Game
 @onready var sensitivity: Control = $Sensitivity
-@onready var controller_speed: SpinBox = $ControllerSpeed
+@onready var look = $ControllerLook
 
 func _ready() -> void:
 	for sens in games_sensitivities:
@@ -23,22 +23,19 @@ func _ready() -> void:
 	sensitivity.change_value.connect(_on_sensitivity_change_value)
 	game.item_selected.connect(_on_game_item_selected)
 	_update_sensitivity_label()
-	controller_speed.min_value = SaveManager.Sensitivity.MIN_SPEED
-	controller_speed.max_value = SaveManager.Sensitivity.MAX_SPEED
-	controller_speed.value = SaveManager.get_controller_sensitivity()
-	controller_speed.value_changed.connect(_on_controller_speed_changed)
+	look.changed.connect(_on_controller_look_changed)
 	SaveManager.settings.data_updated.connect(_on_setting_updated)
 
-func _on_controller_speed_changed(speed: float) -> void:
-	var err := SaveManager.save_controller_sensitivity(speed)
+func _on_controller_look_changed(rates: Vector2, curve: String) -> void:
+	var err := SaveManager.save_controller_look(rates, curve)
 	$ControllerError.visible = err != OK
 	if err != OK:
-		controller_speed.set_value_no_signal(SaveManager.get_controller_sensitivity())
-		$ControllerError.text = "Could not save controller speed (%s)." % error_string(err)
+		look.set_values(SaveManager.get_controller_rates(), SaveManager.get_controller_curve())
+		$ControllerError.text = "Could not save controller settings (%s)." % error_string(err)
 
 func _on_setting_updated(category: String, id: String, _value: Variant) -> void:
-	if category == "controls" and id == "controller_sensitivity":
-		controller_speed.set_value_no_signal(SaveManager.get_controller_sensitivity())
+	if category == "controls" and id in ["controller_sensitivity", "controller_vertical_sensitivity", "controller_response_curve"]:
+		look.set_values(SaveManager.get_controller_rates(), SaveManager.get_controller_curve())
 
 func _on_sensitivity_change_value(value: float) -> void:
 	SaveManager.settings.set_data("controls", "sensitivity_game", game.get_item_text(game.get_item_index(game.get_selected_id())))

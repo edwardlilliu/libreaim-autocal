@@ -3,6 +3,9 @@ extends RefCounted
 ## Small, transparent candidate search; thresholds are prototype defaults.
 ## All scored blocks require the same number of hits.
 
+const LINEAR := "linear"
+const PRECISION := "precision"
+
 const MIN_SPEED: float = 1.0
 const MAX_SPEED: float = 720.0
 ## Independent controller default: a half turn in one second at full stick.
@@ -20,6 +23,16 @@ static func resolve_speed(value: Variant) -> float:
 	if not (value is float or value is int) or not is_finite(float(value)) or float(value) <= 0.0:
 		return DEFAULT_SPEED
 	return clampf(float(value), MIN_SPEED, MAX_SPEED)
+
+## Both axes reach their own maximum at full tilt along that axis.
+## A radial curve preserves direction, including diagonals.
+static func response(stick: Vector2, curve: String) -> Vector2:
+	var input := stick.limit_length(1.0)
+	return input * input.length() if curve == PRECISION else input
+
+static func scale_rates(rates: Vector2, horizontal: float) -> Vector2:
+	var speed := resolve_speed(horizontal)
+	return Vector2(speed, clampf(rates.y * speed / rates.x, MIN_SPEED, MAX_SPEED))
 
 static func candidates(baseline: float) -> Array[float]:
 	var values: Array[float] = []

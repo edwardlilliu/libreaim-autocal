@@ -1,10 +1,16 @@
-# Sensitivity calibration: quick comparison
+# Controller sensitivity
 
-Open **Auto Calibrate → Controller Sensitivity → Calibrate**. Connect a controller, then start calibration. Manual controller sensitivity can also be saved on this screen. **Use default (180°/s)** restores a starting speed that turns halfway around in one second at full left-stick deflection. Controller speed is independent of mouse sensitivity.
+Open **Auto Calibrate → Controller Sensitivity → Calibrate** for the live range. Aim with the left stick and fire with RT/R2. Targets are optional. Use the D-pad up/down to select a setting and left/right to change it, or use the mouse. **Save** applies the settings to Play. **Discard** restores the previous feel. The same controls are in **Settings → Controls**, where edits save immediately.
+
+Horizontal and vertical speed set degrees per second at full tilt along each axis. The existing deadzone calibration first converts physical travel to usable stick travel. Linear preserves that magnitude. Precision squares it while preserving direction. At 180°/s and half usable travel, horizontal speed is 90°/s on Linear and 45°/s on Precision. At full horizontal travel both turn at 180°/s. The graph displays the same response function that rotates the camera. A save from an older version starts with its previous speed on both axes and the Linear curve.
+
+Epic documents independent horizontal and vertical look speeds and an input curve that can soften small movements. LibreAim uses its own quadratic Precision curve and degree-per-second units. [Epic Games controller sensitivity settings](https://www.fortnite.com/news/aim-high-test-your-skills-in-the-combine)
+
+Sony's controller profile editor lets a player move the stick and inspect a response graph. LibreAim shows the current point on the curve while the player turns the actual camera. [PlayStation stick settings](https://www.playstation.com/en-us/support/hardware/set-up-edge-controller/)
 
 ## Quick comparison
 
-Start once. Aim with the left stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
+Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Each candidate scales your horizontal and vertical rates together, within their allowed ranges, while retaining your curve. Start once. Aim with the left stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
 
 The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1–720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.
 
@@ -25,7 +31,7 @@ The runners import the project and use disposable save directories under `.godot
 
 Manual acceptance check:
 
-1. Without a controller, Start is disabled and connection instructions are visible.
+1. In Controller Sensitivity, edit both rates and the curve, test the camera, and verify Save and Discard. In Compare Turn Speeds, Start requires a connected controller.
 2. With a controller, complete the quick comparison. Verify aiming speed differs between candidates, mouse input does not move the camera, and the countdown is readable.
 3. Pause and resume; disconnect and restart; confirm no unwanted settings changes.
 4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the left stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.

@@ -69,7 +69,10 @@ func run() -> void:
 	var competing: Array[Dictionary] = [less_precise, measurement(120, 5, 4), precise]
 	check(Benchmark.choose(competing, 100).speed == 80, "ranks eligible candidates by accuracy-adjusted time")
 	var saves = root.get_node("SaveManager")
+	for key in ["controller_vertical_sensitivity", "controller_response_curve", "sensitivity_profile"]:
+		saves.settings.get_file().set_value("controls", key, null)
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
+	check(saves.get_controller_rates() == Vector2(100, 100) and saves.get_controller_curve() == "linear", "legacy scalar saves retain their original feel")
 	var global = root.get_node("Global")
 	global.current_scenario = global.scenarios["random"]
 	var flow = load("res://tests/simulated_sensitivity_calibration.gd").new()
@@ -175,22 +178,101 @@ func run() -> void:
 	selection._select_calibration("sensitivity")
 	selection._start_calibration()
 	await settle()
-	check(current_scene.scene_file_path.ends_with("sensitivity_calibration.tscn"), "menu routes sensitivity to new flow")
+	check(current_scene.scene_file_path.ends_with("look_tuning.tscn"), "sensitivity opens directly in the live range")
+	await verify_live_tuning(saves, global)
+	change_scene_to_file(global.MAIN_MENU_PATH)
+	await settle()
+	selection = current_scene.get_node("RightControl/SelectCalibration")
+	selection._select_calibration("compare_speeds")
+	selection._start_calibration()
+	await settle()
+	check(current_scene.scene_file_path.ends_with("sensitivity_calibration.tscn"), "optional speed comparison remains reachable")
 	print("SENSITIVITY TESTS: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+func pad_button(device: int, button: JoyButton) -> void:
+	for down in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.device = device
+		event.button_index = button
+		event.pressed = down
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+
+func verify_live_tuning(saves, global) -> void:
+	var live = current_scene
+	var look = live.look
+	# Godot's default menu arrows listen to stick 0. Aiming with that same
+	# device must never nudge the focused slider.
+	live.player.controller_device = 0
+	look.yaw_slider.grab_focus()
+	var old_rates: Vector2 = saves.get_controller_rates()
+	look.yaw_slider.value = 180
+	look.pitch_slider.value = 90
+	var linear_turn := quarter_second_turn(live.player, 0, 0.6)
+	check(is_equal_approx(linear_turn, 22.5), "half effective stick travel gives half horizontal speed on Linear")
+	check(look.yaw_slider.value == 180, "left stick aims without changing focused slider")
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(look.rates() == Vector2(180, 105), "D-pad adjusts only the selected axis")
+	pad_button(0, JOY_BUTTON_DPAD_LEFT)
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(look.curve() == "precision", "D-pad selects Precision while previewing")
+	var precision_turn := quarter_second_turn(live.player, 0, 0.6)
+	check(is_equal_approx(precision_turn, 11.25), "Precision quarters speed at half effective tilt")
+	set_axis(0, JOY_AXIS_LEFT_X, 0.6)
+	live._process(0.0)
+	check("50%" in live.get_node("%Reading").text and "25%" in live.get_node("%Reading").text, "live graph readout matches actual camera response")
+	set_axis(0, JOY_AXIS_LEFT_X, 0.0)
+	var shots := [0]
+	live.player.shooted.connect(func(): shots[0] += 1)
+	pad_button(0, JOY_BUTTON_RIGHT_SHOULDER)
+	check(shots[0] == 0, "right bumper does not fire in the tuning range")
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	check(shots[0] == 1, "RT fires one shot in the tuning range")
+	var full_turn := quarter_second_turn(live.player, 0)
+	check(is_equal_approx(full_turn, 45.0), "both curves retain the same full-stick turn speed")
+	var camera: Camera3D = live.player.get_node("Head/Camera3D")
+	var before := camera.rotation.x
+	set_axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	live.player._process(0.25)
+	set_axis(0, JOY_AXIS_LEFT_Y, 0.0)
+	check(is_equal_approx(rad_to_deg(camera.rotation.x - before), 22.5), "vertical preview uses its own speed")
+	check(saves.get_controller_rates() == old_rates and saves.get_controller_curve() == "linear", "preview edits stay local")
+	pad_button(0, JOY_BUTTON_B)
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH and saves.get_controller_rates() == old_rates, "discard returns to menu without saving")
+	change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
+	await settle()
+	live = current_scene
+	live.player.controller_device = 0
+	live.look.yaw_slider.value = 120
+	live.look.pitch_slider.value = 60
+	live.look.curve_button.button_pressed = true
+	pad_button(0, JOY_BUTTON_A)
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "save is available immediately with zero hits")
+	check(saves.get_controller_rates() == Vector2(120, 60) and saves.get_controller_curve() == "precision", "save commits both axes and curve together")
+	check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "tuning retires scores for the old settings")
+	var diag := Vector2(0.3, 0.4)
+	check(Benchmark.response(diag, "precision").is_equal_approx(Vector2(0.15, 0.2)), "radial curve preserves diagonal direction")
+	check(Benchmark.scale_rates(Vector2(120, 60), 180) == Vector2(180, 90), "optional comparison preserves vertical-to-horizontal ratio")
+	print("90 deg/s pitch at full stick: 22.50 degrees in 0.25s; 180 deg/s yaw at half travel: %.2f Linear, %.2f Precision" % [linear_turn, precision_turn])
 
 ## A second engine process starts directly from the saved recommendation.
 func verify_reload() -> void:
 	var saves = root.get_node("SaveManager")
 	var global = root.get_node("Global")
-	var profile: Dictionary = saves.settings.get_data("controls", "sensitivity_profile", {})
-	check(profile.get("method") == "quick_comparison" and profile.get("recommended_speed") == 120.0,
-		"approved recommendation is present after a full restart")
+	check(saves.get_controller_rates() == Vector2(120, 60) and saves.get_controller_curve() == "precision",
+		"chosen axes and stick curve survive a full restart")
 	global.current_scenario = global.scenarios["random"]
 	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
 	await settle()
 	var player = current_scene._scenario.get_player()
 	var applied_turn := quarter_second_turn(player, 12)
+	check(is_equal_approx(quarter_second_turn(player, 12, 0.6), 7.5), "Play uses the saved curve after restart")
 	check(is_zero_approx(quarter_second_turn(player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim in Play")
 	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
 	check(player._get_movement_input().is_zero_approx(), "aiming leaves movement centered")
@@ -204,8 +286,8 @@ func verify_reload() -> void:
 	check(is_equal_approx(applied_turn, 30.0), "reloaded 120 degrees/s recommendation turns 30 degrees in Play")
 	print("Applied recommendation in Play: %.2f degrees in 0.25 s" % applied_turn)
 	var controls = current_scene.find_child("ControllerSpeed", true, false)
-	check(controls is SpinBox, "pause settings expose the saved controller speed")
-	if controls is SpinBox:
+	check(controls is HSlider, "pause settings expose the saved controller speed")
+	if controls is HSlider:
 		check(is_equal_approx(controls.value, 120.0), "Controls displays the applied benchmark winner")
 		controls.value = 60.0
 		var manual_turn := quarter_second_turn(player, 12)
@@ -227,5 +309,7 @@ func verify_reload() -> void:
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	player._process(0.11)
 	check(shots[0] == 2, "releasing RT stops sustained fire")
+	unload_current_scene()
+	await settle()
 	print("SENSITIVITY RELOAD TESTS: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)

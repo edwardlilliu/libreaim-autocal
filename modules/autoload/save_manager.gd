@@ -14,28 +14,44 @@ func _ready() -> void:
 func get_controller_sensitivity() -> float:
 	return Sensitivity.resolve_speed(settings.get_data("controls", "controller_sensitivity", Sensitivity.DEFAULT_SPEED))
 
-## Commit the active speed and its evidence together. A manual change retires
-## evidence for the previous speed. Notify live controls only after a successful save.
+func get_controller_rates() -> Vector2:
+	var horizontal := get_controller_sensitivity()
+	var vertical: Variant = settings.get_data("controls", "controller_vertical_sensitivity", horizontal)
+	if not (vertical is int or vertical is float) or not is_finite(float(vertical)) or float(vertical) <= 0:
+		vertical = horizontal
+	return Vector2(horizontal, Sensitivity.resolve_speed(vertical))
+
+func get_controller_curve() -> String:
+	var curve: Variant = settings.get_data("controls", "controller_response_curve", Sensitivity.LINEAR)
+	return Sensitivity.PRECISION if curve is String and curve == Sensitivity.PRECISION else Sensitivity.LINEAR
+
+## The optional comparison changes the overall speed while preserving axis preferences.
 func save_controller_sensitivity(speed: float, profile: Dictionary = {}) -> Error:
-	var config := settings.get_file()
-	var previous_speed: Variant = null
-	var previous_profile: Variant = null
-	if config.has_section_key("controls", "controller_sensitivity"):
-		previous_speed = config.get_value("controls", "controller_sensitivity")
-	if config.has_section_key("controls", "sensitivity_profile"):
-		previous_profile = config.get_value("controls", "sensitivity_profile")
-	speed = Sensitivity.resolve_speed(speed)
-	if profile.is_empty() and (previous_speed is float or previous_speed is int) and float(previous_speed) == speed:
+	return save_controller_look(Sensitivity.scale_rates(get_controller_rates(), speed), get_controller_curve(), profile)
+
+func save_controller_look(rates: Vector2, curve: String, profile: Dictionary = {}) -> Error:
+	rates = Vector2(Sensitivity.resolve_speed(rates.x), Sensitivity.resolve_speed(rates.y))
+	curve = Sensitivity.PRECISION if curve == Sensitivity.PRECISION else Sensitivity.LINEAR
+	if profile.is_empty() and rates == get_controller_rates() and curve == get_controller_curve():
 		return OK
-	config.set_value("controls", "controller_sensitivity", speed)
-	config.set_value("controls", "sensitivity_profile", null if profile.is_empty() else profile)
+	var config := settings.get_file()
+	var changes := {
+		"controller_sensitivity": rates.x,
+		"controller_vertical_sensitivity": rates.y,
+		"controller_response_curve": curve,
+		"sensitivity_profile": null if profile.is_empty() else profile,
+	}
+	var previous := {}
+	for key: String in changes:
+		previous[key] = config.get_value("controls", key) if config.has_section_key("controls", key) else null
+		config.set_value("controls", key, changes[key])
 	var err := settings.save_data()
 	if err != OK:
-		config.set_value("controls", "controller_sensitivity", previous_speed)
-		config.set_value("controls", "sensitivity_profile", previous_profile)
+		for key: String in previous:
+			config.set_value("controls", key, previous[key])
 		return err
-	settings.data_updated.emit("controls", "controller_sensitivity", speed)
-	settings.data_updated.emit("controls", "sensitivity_profile", profile)
+	for key: String in changes:
+		settings.data_updated.emit("controls", key, changes[key])
 	return OK
 
 class SaveFile:

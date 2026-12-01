@@ -152,14 +152,15 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Find your controller sensitivity", "Try up to three turn speeds. Each gets three targets or ten seconds, whichever comes first.")
-	_label("Current speed: %.1f°/s  •  Mouse sensitivity stays separate" % _baseline, 24, ACCENT)
+	_clear_screen("Compare turn speeds", "Try up to three speeds. Each gets three targets or ten seconds, whichever comes first.")
+	var rates := SaveManager.get_controller_rates()
+	_label("Horizontal %.1f°/s  •  Vertical %.1f°/s  •  %s curve" % [rates.x, rates.y, SaveManager.get_controller_curve().capitalize()], 24, ACCENT)
 	var row := _buttons()
 	_device_picker = OptionButton.new()
 	_device_picker.custom_minimum_size = Vector2(460, 48)
 	_device_picker.add_theme_font_size_override("font_size", 22)
 	row.add_child(_device_picker)
-	_label("Optional manual adjustment (degrees per second at full stick):", 20)
+	_label("Choose a horizontal speed. Vertical speed scales with it, and your stick curve stays the same.", 20)
 	var manual_row := _buttons()
 	_manual_speed = SpinBox.new()
 	_manual_speed.min_value = Benchmark.MIN_SPEED
@@ -360,6 +361,9 @@ func _apply_recommendation() -> void:
 		"controller_name": _device_name, "controller_guid": _device_guid,
 		"aim_stick": "left",
 		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
+		"original_vertical_speed": SaveManager.get_controller_rates().y,
+		"recommended_vertical_speed": Benchmark.scale_rates(SaveManager.get_controller_rates(), speed).y,
+		"response_curve": SaveManager.get_controller_curve(),
 		"search": _search_results.duplicate(true), "validation": [],
 		"seed": _session_seed, "validated": false, "method": "quick_comparison",
 	})

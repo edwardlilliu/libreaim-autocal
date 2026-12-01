@@ -30,6 +30,10 @@ var _movement_enabled: bool = true
 ## Calibration uses one controller and a temporary speed, in degrees/second.
 var controller_only: bool = false
 var controller_device: int = -1
+var _saved_rates := Vector2.ONE * 180.0
+var _saved_curve := "linear"
+var preview_rates := Vector2.ZERO
+var preview_curve := ""
 var controller_sensitivity_override: float = -1.0
 ## Temporary deadzone profile for controller_only mode. When empty, the saved
 ## profile for that controller is used, as in normal Play.
@@ -42,6 +46,8 @@ var _curve_recording_start_usec: int = 0
 func _ready() -> void:
 	_camera.fov = SaveManager.settings.get_data("video", "fov")
 	_mouse_sensitivity = _get_mouse_sensitivity()
+	_saved_rates = SaveManager.get_controller_rates()
+	_saved_curve = SaveManager.get_controller_curve()
 	SaveManager.settings.data_updated.connect(_on_settings_data_updated)
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 
@@ -126,22 +132,28 @@ func _on_settings_data_updated(category: String, id: String, value: Variant) -> 
 	if category == "controls" and id in ["sensitivity", "sensitivity_game", "sensitivity_game_value"]:
 		_mouse_sensitivity = _get_mouse_sensitivity()
 
+	if category == "controls" and id in ["controller_sensitivity", "controller_vertical_sensitivity", "controller_response_curve"]:
+		_saved_rates = SaveManager.get_controller_rates()
+		_saved_curve = SaveManager.get_controller_curve()
+
 func _get_mouse_sensitivity() -> float:
 	var user_sensitivity: float = SaveManager.settings.get_data("controls", "sensitivity")
 	var conversion_sensitivity: float = SaveManager.settings.get_data("controls", "sensitivity_game_value")
 	return user_sensitivity * conversion_sensitivity
 
 func _handle_joypad_rotation(delta: float) -> void:
-	var joypad_dir := _get_controller_look()
-
-	var speed := controller_sensitivity_override if controller_sensitivity_override > 0 else get_controller_sensitivity()
+	var curve := _saved_curve if preview_curve.is_empty() else preview_curve
+	var joypad_dir := SaveManager.Sensitivity.response(_get_controller_look(), curve)
+	var rates := preview_rates if preview_rates != Vector2.ZERO else _saved_rates
+	if controller_sensitivity_override > 0:
+		rates = SaveManager.Sensitivity.scale_rates(rates, controller_sensitivity_override)
 
 	var yaw_before := rotation.y
 	var pitch_before := _camera.rotation.x
 
 	if joypad_dir.length() > 0:
-		rotate_y(-joypad_dir.x * deg_to_rad(speed) * delta)
-		_rotate_camera(-joypad_dir.y * deg_to_rad(speed) * delta)
+		rotate_y(-joypad_dir.x * deg_to_rad(rates.x) * delta)
+		_rotate_camera(-joypad_dir.y * deg_to_rad(rates.y) * delta)
 
 	if curve_recording_enabled and controller_only:
 		var raw_input := _read_controller_left_stick(controller_device)
@@ -156,7 +168,9 @@ func _handle_joypad_rotation(delta: float) -> void:
 			"yaw_after": rotation.y,
 			"pitch_before": pitch_before,
 			"pitch_after": _camera.rotation.x,
-			"sensitivity": speed
+			"sensitivity": rates.x,
+			"vertical_sensitivity": rates.y,
+			"response_curve": curve
 		})
 
 ## Left-stick aim, through its physical stick's saved calibration
