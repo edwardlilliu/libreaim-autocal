@@ -1,6 +1,7 @@
 extends Node
 ## Manages the save files
 
+const Sensitivity = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 var settings: SaveFile
 var highscores: SaveFile
 
@@ -9,6 +10,33 @@ func _ready() -> void:
 	settings.initialize("user://data/settings.cfg", "res://assets/default_data/data/settings.cfg")
 	highscores = SaveFile.new()
 	highscores.initialize("user://data/highscores.cfg")
+
+func get_controller_sensitivity() -> float:
+	return Sensitivity.resolve_speed(settings.get_data("controls", "controller_sensitivity", Sensitivity.DEFAULT_SPEED))
+
+## Commit the active speed and its evidence together. A manual change retires
+## evidence for the previous speed. Notify live controls only after a successful save.
+func save_controller_sensitivity(speed: float, profile: Dictionary = {}) -> Error:
+	var config := settings.get_file()
+	var previous_speed: Variant = null
+	var previous_profile: Variant = null
+	if config.has_section_key("controls", "controller_sensitivity"):
+		previous_speed = config.get_value("controls", "controller_sensitivity")
+	if config.has_section_key("controls", "sensitivity_profile"):
+		previous_profile = config.get_value("controls", "sensitivity_profile")
+	speed = Sensitivity.resolve_speed(speed)
+	if profile.is_empty() and (previous_speed is float or previous_speed is int) and float(previous_speed) == speed:
+		return OK
+	config.set_value("controls", "controller_sensitivity", speed)
+	config.set_value("controls", "sensitivity_profile", null if profile.is_empty() else profile)
+	var err := settings.save_data()
+	if err != OK:
+		config.set_value("controls", "controller_sensitivity", previous_speed)
+		config.set_value("controls", "sensitivity_profile", previous_profile)
+		return err
+	settings.data_updated.emit("controls", "controller_sensitivity", speed)
+	settings.data_updated.emit("controls", "sensitivity_profile", profile)
+	return OK
 
 class SaveFile:
 	signal data_updated(category: String, id: String, value: Variant)
@@ -29,8 +57,8 @@ class SaveFile:
 		else:
 			load_data()
 
-	func save_data() -> void:
-		_file.save(_path)
+	func save_data() -> Error:
+		return _file.save(_path)
 
 	func load_data() -> void:
 		_file.load(_path)

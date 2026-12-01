@@ -1,7 +1,7 @@
 class_name SensitivityBenchmark
 extends RefCounted
 ## Small, transparent candidate search; thresholds are prototype defaults.
-## A completed equal-target block is faster only if accuracy is maintained.
+## All scored blocks require the same number of hits.
 
 const MIN_SPEED: float = 1.0
 const MAX_SPEED: float = 720.0
@@ -10,11 +10,11 @@ const DEFAULT_SPEED: float = 180.0
 ## Keep sensitivity trials readable without changing the original precision test.
 const TARGET_RADIUS_RATIO: float = 0.035
 const MIN_IMPROVEMENT: float = 0.05
-const ACCURACY_TOLERANCE: float = 0.02
+const MAX_EXTRA_SHOTS: int = 1
 const HITS_PER_STAGE: int = 3
 const TARGET_COUNT: int = HITS_PER_STAGE * 3
 const ROUND_TIMEOUT: float = 75.0
-const VERSION: int = 2
+const VERSION: int = 3
 
 static func resolve_speed(value: Variant) -> float:
 	if not (value is float or value is int) or not is_finite(float(value)) or float(value) <= 0.0:
@@ -33,11 +33,10 @@ static func candidates(baseline: float) -> Array[float]:
 			values.append(speed)
 	return values
 
-static func result(speed: float, elapsed: float, shots: int, hits: int, times: Array[float],controller: String = "", controller_guid: String = "") -> Dictionary:
+static func result(speed: float, elapsed: float, shots: int, hits: int, times: Array[float], controller: String = "", controller_guid: String = "") -> Dictionary:
 	var accuracy := float(hits) / shots if shots > 0 else 0.0
 
-	var completed := (hits == TARGET_COUNT and shots >= hits and elapsed > 0.0 and elapsed <= ROUND_TIMEOUT
-)
+	var completed := hits == TARGET_COUNT and shots >= hits and elapsed > 0.0 and elapsed <= ROUND_TIMEOUT
 	return {
 		"speed": speed, "seconds": elapsed, "shots": shots, "hits": hits,
 		"accuracy": accuracy,
@@ -50,11 +49,15 @@ static func result(speed: float, elapsed: float, shots: int, hits: int, times: A
 		"completed": completed
 	}
 
+## For completed rounds only. Nine hits in ten shots costs 10/9 of the elapsed time.
+static func adjusted_seconds(entry: Dictionary) -> float:
+	return float(entry.seconds) / float(entry.accuracy)
+
 static func improves(candidate: Dictionary, baseline: Dictionary) -> bool:
 	if not candidate.get("valid", false) or not baseline.get("valid", false):
 		return false
-	return float(candidate.accuracy) + ACCURACY_TOLERANCE >= float(baseline.accuracy) \
-		and float(candidate.seconds) <= float(baseline.seconds) * (1.0 - MIN_IMPROVEMENT)
+	return int(candidate.shots) <= int(baseline.shots) + MAX_EXTRA_SHOTS \
+		and adjusted_seconds(candidate) <= adjusted_seconds(baseline) * (1.0 - MIN_IMPROVEMENT)
 
 static func choose(results: Array[Dictionary], baseline_speed: float) -> Dictionary:
 	var baseline: Dictionary = {}
@@ -65,6 +68,6 @@ static func choose(results: Array[Dictionary], baseline_speed: float) -> Diction
 		return {}
 	var best := baseline
 	for entry in results:
-		if improves(entry, baseline) and float(entry.seconds) < float(best.seconds):
+		if improves(entry, baseline) and adjusted_seconds(entry) < adjusted_seconds(best):
 			best = entry
 	return best

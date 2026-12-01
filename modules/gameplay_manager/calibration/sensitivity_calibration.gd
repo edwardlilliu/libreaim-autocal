@@ -59,7 +59,7 @@ func _exit_tree() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 func _saved_speed() -> float:
-	return Benchmark.resolve_speed(SaveManager.settings.get_data("controls", "controller_sensitivity", Benchmark.DEFAULT_SPEED))
+	return SaveManager.get_controller_sensitivity()
 
 func _build_ui() -> void:
 	_canvas = CanvasLayer.new()
@@ -156,7 +156,7 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Find your controller sensitivity", "Try three look speeds, then check the best candidate on fresh targets. You choose whether to save it.")
+	_clear_screen("Find your controller sensitivity", "Compare your saved turn speed with alternatives. A winning speed gets a second round on fresh targets before you choose whether to save it.")
 	_label("Current speed: %.1f°/s  •  Mouse sensitivity stays separate" % _baseline, 24, ACCENT)
 	var row := _buttons()
 	_device_picker = OptionButton.new()
@@ -197,18 +197,24 @@ func _refresh_controllers() -> void:
 	_start_button.disabled = devices.is_empty()
 	if devices.is_empty():
 		_device_picker.add_item("Connect a controller to start", -1)
-		_status.text = "Connect your controller. You can still save a manual speed."
+		if _status.text.is_empty():
+			_status.text = "Connect your controller. You can still save a manual speed."
 	elif _status.text.begins_with("Connect your controller"):
 		_status.text = "Controller ready."
 
 func _save_manual() -> void:
 	_manual_speed.apply()
-	SaveManager.settings.set_data("controls", "controller_sensitivity", float(_manual_speed.value))
-	_show_setup("Manual sensitivity saved. Calibration will start from this value.")
+	_save_setup_speed(_manual_speed.value)
 
 func _reset_speed() -> void:
-	SaveManager.settings.set_data("controls", "controller_sensitivity", Benchmark.DEFAULT_SPEED)
-	_show_setup("Default controller speed saved. Calibration will start from 180°/s.")
+	_save_setup_speed(Benchmark.DEFAULT_SPEED)
+
+func _save_setup_speed(speed: float) -> void:
+	var err := SaveManager.save_controller_sensitivity(speed)
+	if err != OK:
+		_status.text = "Could not save controller speed (%s)." % error_string(err)
+		return
+	_show_setup("Saved %.1f°/s for Play." % speed)
 
 func _begin_session() -> void:
 	if Input.get_connected_joypads().is_empty():
@@ -306,7 +312,7 @@ func _process(delta: float) -> void:
 func _update_hud() -> void:
 	var total := 3 if _practice else Benchmark.TARGET_COUNT
 	var stage := maxi(0, _spawner._stage_index) + 1 if is_instance_valid(_spawner) else 1
-	_hud_text.text = "%s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", stage, _hits, total, _elapsed]
+	_hud_text.text = "%s • %.1f°/s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", float(_queue[_index].speed), stage, _hits, total, _elapsed]
 
 func _on_stage_started(_stage_index: int, _stage: Resource) -> void:
 	_update_hud()
@@ -389,16 +395,22 @@ func _evaluate_validation() -> void:
 	_validated = Benchmark.improves(candidate, original)
 	_show_results()
 
-func _show_results() -> void:
+func _show_results(save_error: String = "") -> void:
 	_phase = Phase.RESULTS
-	_clear_screen("A faster setting to try" if _validated else "No clear improvement found", "These short trials are a starting point, not a guarantee of your ideal sensitivity.")
-	_label("Current: %.1f°/s%s" % [_baseline, "   →   Recommended: %.1f°/s" % float(_recommendation.speed) if _validated else "   •   Keep your current setting"], 28, ACCENT)
+	var description := "No trial beat your saved speed by the required margin. Play will keep using %.1f°/s." % _baseline
+	if _validated:
+		description = "Apply the recommendation to change Play from %.1f°/s to %.1f°/s." % [_baseline, float(_recommendation.speed)]
+	elif _validation:
+		description = "The candidate won the first comparison but fell short on fresh targets. Play will keep using %.1f°/s." % _baseline
+	_clear_screen("Recommended controller speed" if _validated else "Keep your current speed", description)
 	var results := _validation_results if _validation else _search_results
 	_label("VALIDATION RESULTS" if _validation else "BENCHMARK RESULTS", 18, ACCENT)
 	for entry in results:
 		var label := "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial"
-		_label("%s  %.1f°/s     %.2f seconds     %.1f%% accuracy     %d shots" % [label, float(entry.speed), float(entry.seconds), float(entry.accuracy) * 100.0, int(entry.shots)], 22)
-	_label("A recommendation needs at least 5% faster completion with accuracy no more than 2 percentage points lower, including on fresh validation targets.", 20)
+		_label("%s  %.1f°/s     %.2f s     %d/%d hits     %.2f s adjusted" % [label, float(entry.speed), float(entry.seconds), int(entry.hits), int(entry.shots), Benchmark.adjusted_seconds(entry)], 22)
+	_label("Adjusted time is completion time divided by hit accuracy. A speed must lower it by at least 5% with at most one extra miss in both comparisons.", 20)
+	if not save_error.is_empty():
+		_label(save_error, 20, ACCENT)
 	var actions := _buttons()
 	if _validated:
 		_button(actions, "Apply recommendation", _apply_recommendation, true).grab_focus()
@@ -406,20 +418,23 @@ func _show_results() -> void:
 		_button(actions, "Keep current", _back, true).grab_focus()
 	if _validated:
 		_button(actions, "Keep current", _back)
-	_button(actions, "Try again", _show_setup)
+	_button(actions, "Adjust or retry", _show_setup)
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or not _validated or _recommendation.is_empty():
 		return
-	SaveManager.settings.set_data("controls", "controller_sensitivity", float(_recommendation.speed))
-	SaveManager.settings.set_data("controls", "sensitivity_profile", {
+	var speed := float(_recommendation.speed)
+	var err := SaveManager.save_controller_sensitivity(speed, {
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
 		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
 		"search": _search_results.duplicate(true), "validation": _validation_results.duplicate(true),
 		"seed": _session_seed, "validated": true,
 	})
-	_show_setup("Recommendation applied and saved. Your next training round will use it.")
+	if err != OK:
+		_show_results("Could not save the recommendation (%s). You can retry Apply." % error_string(err))
+		return
+	_show_setup("Applied %.1f°/s → %.1f°/s. Play and Settings → Controls now use this speed." % [_baseline, speed])
 
 func _unhandled_input(event: InputEvent) -> void:
 	var pause_pressed := event.is_action_pressed("esc") or (event is InputEventKey and event.is_action_pressed("ui_cancel"))

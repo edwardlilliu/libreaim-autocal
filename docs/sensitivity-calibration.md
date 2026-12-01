@@ -7,11 +7,11 @@ Open **Auto Calibrate → Controller Sensitivity → Calibrate**. Connect a cont
 1. Snapshot the current controller speed. Use 180°/s when there is no valid saved controller setting. Explicit saved speeds are preserved until the user saves a change.
 2. Test the current speed, 80% of it, and 120% of it, in shuffled order. For a baseline below 90°/s, compare it with 144°/s and 216°/s instead, so an old slow setting does not trap the search. Clamp values to 1–720°/s and remove duplicates.
 3. Before each measurement, run 3 unscored practice targets. Each measured round then requires 9 hits: 3 outer, 3 intermediate, 3 central targets. Reuse the existing aim-test scene, with a minimum target radius of 3.5% of its distance for this sensitivity flow. The same target sizes apply to every candidate and validation round; the original precision test is unchanged. The crosshair uses the same centered renderer as normal Play and deadzone verification.
-4. Select a faster candidate only if it completes the equal-target benchmark at least 5% faster and its accuracy is no more than 2 percentage points lower than the baseline. Invalid/incomplete measurements cannot win. If no candidate qualifies, keep the baseline without further rounds.
+4. Rank completed rounds by adjusted time, calculated as elapsed seconds divided by hit accuracy. For example, nine hits in twelve shots at 20 seconds scores 26.67 adjusted seconds. Nine hits in nine shots at the same pace scores 20.00. To qualify, a candidate must reduce adjusted time by at least 5% and use at most one more shot than the baseline. Either a lower or a higher turn speed may win. Keep the baseline if none qualifies.
 5. Compare the selected candidate and baseline again, in shuffled order, using a fresh seed and another practice block before each measurement. Apply the same acceptance rule to these independent validation results.
 6. Present the measured comparison. Only **Apply recommendation** saves a winning sensitivity and its evidence. **Keep current**, cancellation, timeout, or disconnect does not save trial settings.
 
-Up to 60 targets are required: 3 search blocks and 2 validation blocks, each with 3 practice and 9 measured targets. The speed default, target sizes, 5% improvement threshold, 2-point accuracy tolerance, search interval and target count are prototype defaults in `sensitivity_benchmark.gd`, not scientifically established calibration parameters.
+Up to 60 targets are required across three search blocks and two validation blocks. Each has three practice and nine measured targets. The 5% threshold and one-extra-shot limit are prototype choices in `sensitivity_benchmark.gd`.
 
 ## Input, measurement, and interruption rules
 
@@ -20,7 +20,7 @@ Up to 60 targets are required: 3 search blocks and 2 validation blocks, each wit
 - Each measured timer starts when Begin is pressed, including acquisition of the first target. Paused time is excluded. Hits, shots, accuracy, total elapsed time, and acquisition intervals are recorded.
 - Every block has a 75-second limit. A timeout or selected-controller disconnect invalidates the current run. Restart through setup rather than resuming partial measurements after reconnection.
 - Candidate settings exist only on the temporary player instance. Ordinary Play reads the saved independent `controls/controller_sensitivity` value.
-- Applying stores `controls/sensitivity_profile` with the baseline, chosen speed, controller metadata, seed, version, timestamp, search measurements, and validation measurements. This is one active controller setting, not a device-specific profile library.
+- Applying saves the speed and its benchmark evidence (`controls/sensitivity_profile`) together. **Settings → Controls → Controller turn speed at full stick** displays that speed in degrees per second in the main menu and pause menu. Editing it takes effect in Play immediately and clears evidence for the superseded speed. If saving fails, the previous speed stays active and the screen reports the error.
 
 ## Reuse and scope
 
@@ -46,7 +46,7 @@ Manual acceptance check:
 1. Without a controller, Start is disabled and connection instructions are visible.
 2. With a controller, complete practice and measurement blocks. Verify aiming speed differs between candidates, mouse input does not move the camera, and stage progress is readable.
 3. Pause and resume; disconnect and restart; confirm no unwanted settings changes.
-4. Reach either recommendation or no-improvement results. Apply if offered, restart the game, and confirm the selected speed persists in ordinary Play.
+4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the right stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
 5. Run the original Controller Aim Test and normal training modes to check for regressions.
 
 During baseline review, the existing humanoid glTF import produced a texture-index error, and the dummy renderer reported resource allocations at exit. These pre-existing diagnostics are separate from calibration assertions. Real-renderer preview of the new flow was also checked.

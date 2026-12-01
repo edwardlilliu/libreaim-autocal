@@ -3,7 +3,6 @@ extends CharacterBody3D
 ## First person character controller
 
 const DeadzoneBenchmark = preload("res://modules/gameplay_manager/calibration/deadzone_benchmark.gd")
-const ControllerSensitivity = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 
 signal shooted ## When player shoots
 signal missed ## When player mises a shot
@@ -142,7 +141,8 @@ func _get_controller_look() -> Vector2:
 			# Calibration trials (e.g. sensitivity) aim like normal Play, so a
 			# drifting stick doesn't spoil them
 			var saved: Variant = _get_saved_deadzone_profile()
-			if DeadzoneBenchmark.is_compatible(saved, _get_controller_guid(controller_device)):
+			if saved is Dictionary and not saved.is_empty() and _get_controller_devices().has(controller_device) \
+					and DeadzoneBenchmark.is_compatible(saved, _get_controller_guid(controller_device)):
 				profile = saved
 		if profile.is_empty():
 			return _apply_default_look_deadzone(raw)
@@ -254,7 +254,7 @@ func _apply_action_deadzone(raw: Vector2, actions: Array[String]) -> Vector2:
 
 ## Controller turn speed is independent of the mouse's per-pixel sensitivity.
 func get_controller_sensitivity() -> float:
-	return ControllerSensitivity.resolve_speed(SaveManager.settings.get_data("controls", "controller_sensitivity", ControllerSensitivity.DEFAULT_SPEED))
+	return SaveManager.get_controller_sensitivity()
 
 func _rotate_camera(amount: float) -> void:
 	_camera.rotate_x(amount)

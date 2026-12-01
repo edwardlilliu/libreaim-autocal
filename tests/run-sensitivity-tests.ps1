@@ -10,12 +10,20 @@ try {
     $env:APPDATA = $testDataRoot
     & $Godot --headless --path $repoRoot --import
     if ($LASTEXITCODE -ne 0) { throw 'Godot import failed.' }
-    $testLog = Join-Path $testDataRoot 'sensitivity-tests.log'
-    & $Godot --headless --path $repoRoot --script res://tests/sensitivity_calibration_test.gd --quit-after 1000 --log-file $testLog
-    $engineExitCode = $LASTEXITCODE
-    $logText = Get-Content -LiteralPath $testLog -Raw
-    if ($engineExitCode -ne 0 -or $logText -notmatch 'SENSITIVITY TESTS: \d+ checks, 0 failures' -or $logText -match 'SCRIPT ERROR|FAIL:') {
-        throw "Sensitivity tests did not pass. Read $testLog"
+    foreach ($phase in @('calibration', 'reload')) {
+        $testLog = Join-Path $testDataRoot "sensitivity-$phase.log"
+        $engineArgs = @('--headless', '--path', $repoRoot, '--script', 'res://tests/sensitivity_calibration_test.gd', '--quit-after', '1000', '--log-file', $testLog)
+        $summary = 'SENSITIVITY TESTS'
+        if ($phase -eq 'reload') {
+            $engineArgs += @('--', '--verify-reload')
+            $summary = 'SENSITIVITY RELOAD TESTS'
+        }
+        & $Godot @engineArgs
+        $engineExitCode = $LASTEXITCODE
+        $logText = Get-Content -LiteralPath $testLog -Raw
+        if ($engineExitCode -ne 0 -or $logText -notmatch "${summary}: \d+ checks, 0 failures" -or $logText -match 'SCRIPT ERROR|FAIL:') {
+            throw "Sensitivity $phase tests did not pass. Read $testLog"
+        }
     }
 } finally {
     $env:APPDATA = $previousAppData
