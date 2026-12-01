@@ -199,6 +199,26 @@ func pad_button(device: int, button: JoyButton) -> void:
 		Input.parse_input_event(event)
 		Input.flush_buffered_events()
 
+func press_escape() -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_ESCAPE
+		event.pressed = down
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+
+func click_button(button: Button) -> void:
+	var center := button.get_global_rect().get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = center
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = center
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
 func verify_live_tuning(saves, global) -> void:
 	var live = current_scene
 	var look = live.look
@@ -242,6 +262,30 @@ func verify_live_tuning(saves, global) -> void:
 	check(is_equal_approx(rad_to_deg(camera.rotation.x - before), 22.5), "vertical preview uses its own speed")
 	check(saves.get_controller_rates() == old_rates and saves.get_controller_curve() == "linear", "preview edits stay local")
 	pad_button(0, JOY_BUTTON_B)
+	check(live.get_node("%Confirmation").visible and live.get_node("%KeepTuning").has_focus(), "Back opens discard with Keep tuning selected")
+	var yaw_before: float = live.player.rotation.y
+	set_axis(0, JOY_AXIS_LEFT_X, 1)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 1)
+	await settle()
+	check(is_equal_approx(live.player.rotation.y, yaw_before) and shots[0] == 1, "the confirmation blocks aiming and shooting")
+	set_axis(0, JOY_AXIS_LEFT_X, 0)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 0)
+	pad_button(0, JOY_BUTTON_A)
+	check(not live.get_node("%Confirmation").visible and look.curve_button.has_focus(), "keeping edits restores the selected control")
+	check(look.rates() == Vector2(180, 90) and look.curve() == "precision", "keeping edits restores the preview")
+	press_escape()
+	check(live.get_node("%Confirmation").visible, "Escape also protects unsaved settings")
+	press_escape()
+	check(not live.get_node("%Confirmation").visible, "Escape in confirmation returns to tuning")
+	click_button(live.get_node("%Discard"))
+	await settle()
+	check(live.get_node("%Confirmation").visible, "clicking Discard opens the same prompt")
+	click_button(live.get_node("%KeepTuning"))
+	check(not live.get_node("%Confirmation").visible, "the mouse can keep edits too")
+	pad_button(0, JOY_BUTTON_B)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(live.get_node("%Finish").has_focus(), "D-pad can select Discard changes")
+	pad_button(0, JOY_BUTTON_A)
 	await settle()
 	check(current_scene.scene_file_path == global.MAIN_MENU_PATH and saves.get_controller_rates() == old_rates, "discard returns to menu without saving")
 	change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
@@ -251,11 +295,29 @@ func verify_live_tuning(saves, global) -> void:
 	live.look.yaw_slider.value = 120
 	live.look.pitch_slider.value = 60
 	live.look.curve_button.button_pressed = true
+	var settings_path: String = saves.settings._path
+	saves.settings._path = "user://missing-profile-folder/settings.cfg"
+	pad_button(0, JOY_BUTTON_A)
+	saves.settings._path = settings_path
+	check(not live.get_node("%Confirmation").visible and "Could not save" in live.get_node("%Device").text, "a failed write keeps the editor open and reports the error")
+	check(saves.get_controller_rates() == old_rates and live.look.rates() == Vector2(120, 60), "failed saves preserve both saved and preview values")
+	pad_button(0, JOY_BUTTON_A)
+	check(live.get_node("%ConfirmationTitle").text == "Sensitivity saved", "saving shows a receipt after the write")
+	check(live.get_node("%SummaryYaw").text == "120.0°/s" and live.get_node("%SummaryPitch").text == "60.0°/s" and live.get_node("%SummaryCurve").text == "Precision", "receipt lists settings saved for Play")
+	check(live.get_node("%Finish").has_focus() and not live.get_node("%KeepTuning").visible, "receipt has one focused Done action")
 	pad_button(0, JOY_BUTTON_A)
 	await settle()
 	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "save is available immediately with zero hits")
 	check(saves.get_controller_rates() == Vector2(120, 60) and saves.get_controller_curve() == "precision", "save commits both axes and curve together")
 	check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "tuning retires scores for the old settings")
+	change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
+	await settle()
+	live = current_scene
+	live.look.yaw_slider.value = 135
+	live.look.yaw_slider.value = 120
+	press_escape()
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "restoring all settings makes Back exit without a prompt")
 	var diag := Vector2(0.3, 0.4)
 	check(Benchmark.response(diag, "precision").is_equal_approx(Vector2(0.15, 0.2)), "radial curve preserves diagonal direction")
 	check(Benchmark.scale_rates(Vector2(120, 60), 180) == Vector2(180, 90), "optional comparison preserves vertical-to-horizontal ratio")
