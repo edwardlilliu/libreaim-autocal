@@ -327,7 +327,7 @@ func _finish_round() -> void:
 	# A disconnect/cancel between the signal and deferred callback invalidates it.
 	if _phase != Phase.RUNNING:
 		return
-	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times)
+	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times, _device_name, _device_guid)
 	_clear_round()
 	if _practice:
 		_practice = false

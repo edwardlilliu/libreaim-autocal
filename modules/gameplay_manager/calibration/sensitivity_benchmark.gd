@@ -33,12 +33,21 @@ static func candidates(baseline: float) -> Array[float]:
 			values.append(speed)
 	return values
 
-static func result(speed: float, elapsed: float, shots: int, hits: int, times: Array[float]) -> Dictionary:
+static func result(speed: float, elapsed: float, shots: int, hits: int, times: Array[float],controller: String = "", controller_guid: String = "") -> Dictionary:
+	var accuracy := float(hits) / shots if shots > 0 else 0.0
+
+	var completed := (hits == TARGET_COUNT and shots >= hits and elapsed > 0.0 and elapsed <= ROUND_TIMEOUT
+)
 	return {
 		"speed": speed, "seconds": elapsed, "shots": shots, "hits": hits,
-		"accuracy": float(hits) / shots if shots > 0 else 0.0,
+		"accuracy": accuracy,
 		"target_seconds": times.duplicate(),
-		"valid": hits == TARGET_COUNT and shots >= hits and elapsed > 0.0 and elapsed <= ROUND_TIMEOUT,
+		"valid": completed,
+		"controller": controller,
+		"controller_guid": controller_guid,
+		"tested_setting": speed,
+		"elapsed_time" : elapsed,
+		"completed": completed
 	}
 
 static func improves(candidate: Dictionary, baseline: Dictionary) -> bool:
