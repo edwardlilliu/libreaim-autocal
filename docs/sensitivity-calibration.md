@@ -45,4 +45,4 @@ Manual acceptance check:
 4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the left stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
 5. Run the original Controller Aim Test and normal training modes to check for regressions.
 
-During baseline review, the existing humanoid glTF import produced a texture-index error, and the dummy renderer reported resource allocations at exit. These pre-existing diagnostics are separate from calibration assertions. Real-renderer preview of the new flow was also checked.
+To verify a first launch, import a freshly extracted project into Godot, wait for the initial import to finish, then press **F5**. From **Auto Calibrate**, open **Controller Sensitivity** and **Compare Turn Speeds** in turn.
