@@ -404,19 +404,36 @@ func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE
 
 func _result_explanation() -> String:
 	var saved_round: Dictionary = {}
-	var finished := 0
+	var alternative: Dictionary = {}
 	for entry in _search_results:
 		if is_equal_approx(entry.speed, _baseline):
 			saved_round = entry
-		if entry.valid:
-			finished += 1
+		elif entry.valid and (alternative.is_empty() or Benchmark.adjusted_seconds(entry) < Benchmark.adjusted_seconds(alternative)):
+			alternative = entry
 	if not saved_round.get("valid", false):
-		return "Time ran out at your saved speed. We need a finished round at that speed to compare the others."
-	if finished == 1:
-		return "You finished all %d targets at your saved speed. The other speeds ran out of time." % Benchmark.TARGET_COUNT
+		return "Time ran out at your saved speed after %d of %d targets. A finished round gives the other speeds a time to beat." % [saved_round.get("hits", 0), Benchmark.TARGET_COUNT]
+	if alternative.is_empty():
+		return "You hit all %d targets in %.2f s at your saved speed. The other rounds ran out of time." % [saved_round.hits, saved_round.seconds]
+	var trial := alternative if _recommendation.is_empty() else _recommendation
+	var difference_hundredths := roundi(float(trial.seconds) * 100) - roundi(float(saved_round.seconds) * 100)
+	var pace := "took the same time"
+	if difference_hundredths != 0:
+		pace = "finished %.2f s %s" % [absf(difference_hundredths / 100.0), "sooner" if difference_hundredths < 0 else "later"]
+	var sentence := "At %.1f°/s you %s with %s, compared with %s at your saved speed." % [
+		trial.speed, pace, _miss_text(trial), _miss_text(saved_round)]
 	if _recommendation.is_empty():
-		return "The other speeds either took too long or cost too many missed shots to recommend a change."
-	return "Missed shots add a time penalty. With misses counted, this speed scored %.2f s versus %.2f s at your saved speed. Lower is better." % [Benchmark.adjusted_seconds(_recommendation), Benchmark.adjusted_seconds(saved_round)]
+		if int(trial.shots) > int(saved_round.shots) + Benchmark.MAX_EXTRA_SHOTS:
+			return sentence + " That's more than one extra miss, so keep your saved speed."
+		return sentence + " A new speed needs to beat your saved score by at least %d%% after the miss penalty." % roundi(Benchmark.MIN_IMPROVEMENT * 100)
+	if difference_hundredths > 0:
+		return sentence + " Fewer misses gave you the better score."
+	return sentence
+
+func _miss_text(entry: Dictionary) -> String:
+	var misses := int(entry.shots) - int(entry.hits)
+	if misses == 0:
+		return "no misses"
+	return "%d %s" % [misses, "miss" if misses == 1 else "misses"]
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or _recommendation.is_empty():

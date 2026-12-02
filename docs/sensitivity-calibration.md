@@ -18,11 +18,13 @@ Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Ea
 
 As each round starts, a cue below the crosshair shows the turn speed in °/s and whether it is faster, slower, or the same as your saved speed. You can aim and fire as soon as the target appears.
 
-The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1-720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.
+The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1–720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.
 
 For each finished round, divide seconds elapsed by hit accuracy. Three hits in four shots at six seconds scores eight adjusted seconds. Three clean hits at the same pace scores six. A candidate must beat the baseline by at least 5% with at most one extra miss. Only completed rounds can qualify. An unfinished baseline or inconclusive scores keep the saved speed. This single comparison is a quick estimate of which tested speed suited the player.
 
 **Apply recommendation** saves the winning speed and its trial results. Version 4 profiles identify the method as `quick_comparison` and record `validated = false` because there is no second comparison. Older saved speeds still load. **Settings → Controls** lets you adjust the speed directly, including from the pause menu. Trials use the selected controller's saved stick deadzone when available.
+
+The results screen compares your finish time and misses with your saved-speed round. For example, if you hit all three targets in 5.50 seconds with one miss at your saved speed, a clean 6.00-second round wins. The miss raises the saved round's score to 7.33 seconds. You decide whether to apply the change.
 
 ## Verification
 

@@ -136,7 +136,7 @@ func run() -> void:
 	check(rounds == 3 and flow._phase == Flow.Phase.RESULTS, "reaches results in three automatic rounds")
 	check(flow._search_results.size() == 3 and rounds * Benchmark.TARGET_COUNT == 9, "at most nine targets in total")
 	check(flow._recommendation.speed == 120, "quick comparison selects winning candidate")
-	check("5.00 s versus 6.00 s" in flow._result_explanation(), "results compare the winning time score to the player's saved round")
+	check("1.00 s sooner with no misses" in flow._result_explanation(), "results describe the measured time gain")
 	var apply_button: Button = flow._body.find_children("*", "Button", true, false)[0]
 	check(apply_button.text == "Apply recommendation", "results show the Apply action")
 	apply_button.pressed.emit()
@@ -177,7 +177,8 @@ func run() -> void:
 	flow._search_results.assign([measurement(before, 5.5, 4), measurement(90, 6.0, 3)])
 	flow._recommendation = Benchmark.choose(flow._search_results, before)
 	flow._show_results()
-	check("6.00 s versus 7.33 s" in flow._result_explanation(), "a slower clean round explains its advantage over a faster round with a miss")
+	check("0.50 s later with no misses, compared with 1 miss" in flow._result_explanation(), "results explain why a slower clean round won")
+	check("Fewer misses gave you the better score." in flow._result_explanation(), "slower winners explain the tradeoff in plain language")
 	var table: GridContainer = flow._body.find_children("*", "GridContainer", true, false).front()
 	check(table.get_child(5).text == "5.50 s" and table.get_child(6).text == "1" and table.get_child(7).text == "7.33 s", "results distinguish elapsed time, misses and penalized time")
 	flow._clear_round()
