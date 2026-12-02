@@ -1,4 +1,7 @@
 [gd_resource type="FontVariation" format=3 uid="uid://dqqgwyrbx48ds"]
 
+[ext_resource type="FontFile" path="res://assets/fonts/inter_variable.ttf" id="1_inter"]
+
 [resource]
+base_font = ExtResource("1_inter")
 variation_embolden = 0.5

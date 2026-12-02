@@ -5,6 +5,8 @@ signal window_mode_updated(window_mode: DisplayServer.WindowMode)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# The editor initializes the project theme before importing fonts on first open.
+	ThemeDB.get_default_theme().default_font = preload("res://assets/fonts/inter_variable.ttf")
 	var selected = SaveManager.settings.get_data("video", "window_mode")
 	set_window_mode(get_window_mode_from_string(selected))
 	set_resolution(SaveManager.settings.get_data("video", "resolution"))
