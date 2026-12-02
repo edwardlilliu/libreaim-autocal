@@ -6,6 +6,8 @@ const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivit
 const Crosshair = preload("res://modules/shared/crosshair.gd")
 const AIM_SCENE = preload("res://assets/default_data/custom_resources/calibrations/aim_test/scenario.tscn")
 const ACCENT := Color("a8e6cf")
+const CUE_HOLD := 1.0
+const CUE_FADE := 0.4
 
 enum Phase { SETUP, RUNNING, PAUSED, RESULTS, INTERRUPTED }
 var _phase: Phase = Phase.SETUP
@@ -35,6 +37,7 @@ var _body: VBoxContainer
 var _hud: Control
 var _hud_panel: PanelContainer
 var _hud_text: Label
+var _round_cue: Label
 var _device_picker: OptionButton
 var _start_button: Button
 var _manual_speed: SpinBox
@@ -98,6 +101,20 @@ func _build_ui() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(crosshair)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_round_cue = Label.new()
+	_round_cue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_round_cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_round_cue.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_round_cue.add_theme_font_size_override("font_size", 22)
+	_round_cue.add_theme_stylebox_override("normal", _panel_style())
+	_round_cue.add_theme_color_override("font_color", ACCENT)
+	_hud.add_child(_round_cue)
+	_round_cue.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_round_cue.offset_left = -172
+	_round_cue.offset_right = 172
+	_round_cue.offset_top = 58
+	_round_cue.offset_bottom = 110
+	_round_cue.hide()
 	_hud.hide()
 
 func _panel_style() -> StyleBoxFlat:
@@ -245,6 +262,13 @@ func _start_round() -> void:
 		return
 	_clear_round()
 	Global.current_scenario = Global.calibrations["aim_test"].duplicate(true)
+	var speed := _speeds[_index]
+	var cue := "Your saved speed"
+	if not is_equal_approx(speed, _baseline):
+		cue = "↑ Faster than saved" if speed > _baseline else "↓ Slower than saved"
+	_round_cue.text = "%s   ·   %.1f°/s" % [cue, speed]
+	_round_cue.modulate.a = 1.0
+	_round_cue.show()
 	_scenario = AIM_SCENE.instantiate()
 	# This flow supplies its own instructions, timer, and results.
 	var old_hud := _scenario.get_node("CalibrationHUD")
@@ -282,7 +306,10 @@ func _start_round() -> void:
 	_update_hud()
 
 func _covered_areas() -> Array[Rect2]:
-	return [_hud_panel.get_global_rect().grow(16)]
+	var areas: Array[Rect2] = [_hud_panel.get_global_rect().grow(16)]
+	if _round_cue.visible:
+		areas.append(_round_cue.get_global_rect().grow(16))
+	return areas
 
 func _process(delta: float) -> void:
 	if _phase != Phase.RUNNING or not _round_active:
@@ -294,6 +321,8 @@ func _process(delta: float) -> void:
 
 func _update_hud() -> void:
 	var speed := _speeds[_index]
+	_round_cue.modulate.a = 1.0 - clampf((_elapsed - CUE_HOLD) / CUE_FADE, 0.0, 1.0)
+	_round_cue.visible = _elapsed < CUE_HOLD + CUE_FADE
 	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
 	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nEsc / Back to pause" % [
 		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining]
@@ -458,6 +487,7 @@ func _interrupt(message: String) -> void:
 
 func _clear_round() -> void:
 	_round_active = false
+	_round_cue.hide()
 
 	if is_instance_valid(_player) and _player.curve_recording_enabled:
 		_player.stop_curve_recording()

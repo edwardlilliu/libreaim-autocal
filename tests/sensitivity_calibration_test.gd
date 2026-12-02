@@ -116,6 +116,14 @@ func run() -> void:
 			check(flow._phase == Flow.Phase.RUNNING, "resume restores round")
 		var total := Benchmark.TARGET_COUNT
 		var speed: float = flow._speeds[flow._index]
+		check(flow._round_cue.visible and ("%.1f°/s" % speed) in flow._round_cue.text, "each round announces its speed near the crosshair")
+		check(flow._covered_areas().size() == 2, "targets avoid the visible speed cue")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE * 0.5
+		flow._update_hud()
+		check(is_equal_approx(flow._round_cue.modulate.a, 0.5), "round cue fades with active round time")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE
+		flow._update_hud()
+		check(not flow._round_cue.visible and flow._covered_areas().size() == 1, "cue clears without delaying the round")
 		check(flow._speed_label(speed) in flow._hud_text.text and ("%.1f°/s" % speed) in flow._hud_text.text, "HUD identifies this round's speed and its relation to the saved speed")
 		var duration := 5.0 if is_equal_approx(speed, 120.0) else (7.0 if is_equal_approx(speed, 80.0) else 6.0)
 		for hit in range(total):

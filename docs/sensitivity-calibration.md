@@ -16,7 +16,9 @@ The number in °/s tells you how far the camera turns in one second with the lef
 
 Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Each candidate scales your horizontal and vertical rates together, within their allowed ranges, while retaining your curve. Start once. Aim with the left stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
 
-The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1–720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.
+As each round starts, a cue below the crosshair shows the turn speed in °/s and whether it is faster, slower, or the same as your saved speed. You can aim and fire as soon as the target appears.
+
+The game tests your saved speed and speeds 20% below and above it, in shuffled order. A saved speed below 90°/s is compared with 144°/s and 216°/s. Speeds are clamped to 1-720°/s and duplicates are skipped. Identical stage parameters and a shared seed keep trials comparable. Target positions also depend on the camera direction and spawner visibility rules.
 
 For each finished round, divide seconds elapsed by hit accuracy. Three hits in four shots at six seconds scores eight adjusted seconds. Three clean hits at the same pace scores six. A candidate must beat the baseline by at least 5% with at most one extra miss. Only completed rounds can qualify. An unfinished baseline or inconclusive scores keep the saved speed. This single comparison is a quick estimate of which tested speed suited the player.
 
