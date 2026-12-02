@@ -206,12 +206,15 @@ func run() -> void:
 
 func pad_button(device: int, button: JoyButton) -> void:
 	for down in [true, false]:
-		var event := InputEventJoypadButton.new()
-		event.device = device
-		event.button_index = button
-		event.pressed = down
-		Input.parse_input_event(event)
-		Input.flush_buffered_events()
+		set_button(device, button, down)
+
+func set_button(device: int, button: JoyButton, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = button
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 func press_escape() -> void:
 	for down in [true, false]:
@@ -259,6 +262,20 @@ func verify_live_tuning(saves, global) -> void:
 	check(look.curve() == "precision", "D-pad selects Precision while previewing")
 	var precision_turn := quarter_second_turn(live.player, 0, 0.6)
 	check(is_equal_approx(precision_turn, 11.25), "Precision quarters speed at half effective tilt")
+	var same_player = live.player
+	set_button(0, JOY_BUTTON_X, true)
+	check(live.player == same_player and live.player.preview_rates == old_rates and live.player.preview_curve == "linear", "holding X restores both saved axes and curve on the same player")
+	check(is_equal_approx(quarter_second_turn(live.player, 0, 0.6), old_rates.x / 8.0), "saved settings actually change the measured camera turn while held")
+	pad_button(0, JOY_BUTTON_A)
+	check(not live.get_node("%Confirmation").visible and saves.get_controller_rates() == old_rates, "holding a reference cannot accidentally save")
+	set_button(1, JOY_BUTTON_X, false)
+	check(live.player.preview_curve == "linear", "another pad cannot end the comparison")
+	set_button(0, JOY_BUTTON_X, false)
+	check(live.player.preview_rates == Vector2(180, 90) and is_equal_approx(quarter_second_turn(live.player, 0, 0.6), precision_turn), "release restores the draft camera response")
+	set_button(0, JOY_BUTTON_X, true)
+	live._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(live.player.preview_curve == "precision", "losing focus releases the comparison")
+	set_button(0, JOY_BUTTON_X, false)
 	set_axis(0, JOY_AXIS_LEFT_X, 0.6)
 	live._process(0.0)
 	check("50%" in live.get_node("%Reading").text and "25%" in live.get_node("%Reading").text, "live graph readout matches actual camera response")

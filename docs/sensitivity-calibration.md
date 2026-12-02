@@ -2,6 +2,8 @@
 
 Open **Auto Calibrate → Controller Sensitivity → Calibrate** for the live range. Aim with the left stick and fire with RT/R2. Targets are optional. Use the D-pad up/down to select a setting and left/right to change it, or use the mouse. **Save** applies the settings to Play and shows the two saved speeds and curve. With unsaved edits, **Back** opens a prompt with **Keep tuning** selected. If nothing changed, **Back** leaves immediately. The same controls are in **Settings → Controls**, where edits save immediately.
 
+After changing a setting, keep aiming and hold **X (Xbox) or Square (PlayStation)** to feel your saved speeds and curve on the same target. Release to return to your edits. The bar at the bottom tells you which settings you are feeling.
+
 Horizontal and vertical speed set degrees per second at full tilt along each axis. The existing deadzone calibration first converts physical travel to usable stick travel. Linear preserves that magnitude. Precision squares it while preserving direction. At 180°/s and half usable travel, horizontal speed is 90°/s on Linear and 45°/s on Precision. At full horizontal travel both turn at 180°/s. The graph displays the same response function that rotates the camera. A save from an older version starts with its previous speed on both axes and the Linear curve.
 
 Epic documents independent horizontal and vertical look speeds and an input curve that can soften small movements. LibreAim uses its own quadratic Precision curve and degree-per-second units. [Epic Games controller sensitivity settings](https://www.fortnite.com/news/aim-high-test-your-skills-in-the-combine)
