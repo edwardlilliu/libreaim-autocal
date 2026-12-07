@@ -80,23 +80,24 @@ func run() -> void:
 	player._input(mouse)
 	check(not is_equal_approx(player.rotation.y, before_mouse), "mouse aiming still works")
 
-	# Left stick moves the player through its own curve
-	check(player._get_movement_input().is_equal_approx(Benchmark.apply(player.left_sticks[17], PROFILE.left_stick)), "ordinary Play applies the saved left-stick curve to movement")
-	player.left_sticks[17] = PROFILE.left_stick.offset + Vector2(0.05, 0.05)
-	check(player._get_movement_input().is_zero_approx(), "a drifting left stick at rest doesn't walk the player")
+	# Right stick moves the player through its own curve
+	check(player._get_movement_input().is_equal_approx(Benchmark.apply(player.sticks[17], PROFILE.right_stick)), "ordinary Play applies the saved right-stick curve to movement")
+	player.sticks[17] = PROFILE.right_stick.offset + Vector2(0.05, 0.05)
+	check(player._get_movement_input().is_zero_approx(), "a drifting right stick at rest doesn't walk the player")
 	var forward := InputEventKey.new()
 	forward.physical_keycode = KEY_W
 	forward.pressed = true
 	Input.parse_input_event(forward)
 	check(player._get_movement_input().is_equal_approx(Vector2.UP), "keys still move the player alongside a calibrated stick")
-	forward.pressed = false
-	Input.parse_input_event(forward)
-	player.left_sticks[17] = Vector2(0.5, 0.0)
+	var release_forward := forward.duplicate() as InputEventKey
+	release_forward.pressed = false
+	Input.parse_input_event(release_forward)
+	player.sticks[17] = Vector2(0.47, -0.01)
 
 	var changed := PROFILE.duplicate(true)
-	changed.right_stick.inner = 0.2
+	changed.left_stick.inner = 0.2
 	saves.settings.set_data("controls", "controller_deadzone_profile", changed)
-	check(player._get_controller_look().is_equal_approx(Vector2(5.0 / 12.0, 0)), "newly saved profile takes effect without recreating player")
+	check(player._get_controller_look().is_equal_approx(Vector2(3.0 / 7.0, 0)), "newly saved profile takes effect without recreating player")
 	saves.settings.set_data("controls", "controller_deadzone_profile", saved)
 	saves.settings.get_file().set_value("controls", "controller_deadzone_profile", {})
 	saves.settings.load_data()
@@ -119,22 +120,22 @@ func run() -> void:
 	player.devices.assign([23])
 	check(player._get_controller_look().is_equal_approx(fallback), "unmatched controller keeps existing input behavior")
 	player.guids[23] = "test-controller"
-	player.sticks[23] = Vector2(0.47, -0.01)
+	player.left_sticks[23] = Vector2(0.47, 0.01)
 	check(player._get_controller_look().is_equal_approx(Vector2(0.5, 0)), "reconnected controller can use a different device ID")
 	player.devices.assign([17, 23])
 	player.guids[23] = "other-controller"
-	player.sticks[17] = RIGHT.offset
-	player.sticks[23] = Vector2(0, 0.6)
+	player.left_sticks[17] = PROFILE.left_stick.offset
+	player.left_sticks[23] = Vector2(0, 0.6)
 	check(player._get_controller_look().is_equal_approx(Vector2(0, 0.5)), "unmatched second controller uses default deadzone")
-	player.sticks[17] = Vector2(0.82, -0.01)
+	player.left_sticks[17] = Vector2(0.87, 0.01)
 	check(player._get_controller_look().is_equal_approx(Vector2.RIGHT), "stronger controller wins without mixing axes")
 	player.devices.assign([17])
-	player.sticks[17] = Vector2(0.47, -0.01)
+	player.left_sticks[17] = Vector2(0.47, 0.01)
 
 	var original_binding: InputEvent = InputMap.action_get_events("look_right")[0]
 	var alternate := InputEventJoypadMotion.new()
 	alternate.device = -1
-	alternate.axis = JOY_AXIS_LEFT_X
+	alternate.axis = JOY_AXIS_RIGHT_X
 	alternate.axis_value = 1.0
 	InputMap.action_erase_events("look_right")
 	InputMap.action_add_event("look_right", alternate)
@@ -166,19 +167,19 @@ func run() -> void:
 	saves.settings.set_data("controls", "controller_deadzone_profile", saved)
 	player.controller_only = true
 	player.controller_device = 17
-	player.controller_deadzone_profile = {"right_stick": Benchmark.DEFAULT_STICK.duplicate(true)}
-	check(player._get_controller_look().is_equal_approx(Benchmark.apply(player.sticks[17], Benchmark.DEFAULT_STICK)), "a temporary profile replaces the saved one")
+	player.controller_deadzone_profile = {"left_stick": Benchmark.DEFAULT_STICK.duplicate(true)}
+	check(player._get_controller_look().is_equal_approx(Benchmark.apply(player.left_sticks[17], Benchmark.DEFAULT_STICK)), "a temporary profile replaces the saved one")
 	player.controller_deadzone_profile = PROFILE.duplicate(true)
 	check(player._get_controller_look().is_equal_approx(Vector2(0.5, 0)), "a temporary candidate profile is used")
 	player.controller_deadzone_profile = {}
-	player.sticks[17] = RIGHT.offset + Vector2(0.06, 0.04)
+	player.left_sticks[17] = PROFILE.left_stick.offset + Vector2(0.06, 0.04)
 	check(player._get_controller_look().is_zero_approx(), "sensitivity trials use the saved drift calibration")
-	player.sticks[17] = Vector2(0.47, -0.01)
+	player.left_sticks[17] = Vector2(0.47, 0.01)
 	check(player._get_controller_look().is_equal_approx(Vector2(0.5, 0)), "sensitivity trials use the saved curve")
 	player.devices.assign([23])
 	player.controller_device = 23
-	player.sticks[23] = Vector2(0, 0.6)
-	check(player._get_controller_look().is_equal_approx(player._apply_default_look_deadzone(player.sticks[23])), "uncalibrated controller in trials keeps the default deadzone")
+	player.left_sticks[23] = Vector2(0, 0.6)
+	check(player._get_controller_look().is_equal_approx(player._apply_default_look_deadzone(player.left_sticks[23])), "uncalibrated controller in trials keeps the default deadzone")
 	player.devices.assign([17])
 	check(saves.settings.get_data("controls", "controller_deadzone_profile") == saved, "temporary trials never alter the saved profile")
 	flow.free()

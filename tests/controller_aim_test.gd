@@ -23,6 +23,13 @@ func settle() -> void:
 	await process_frame
 	await process_frame
 
+func send_trigger(flow, strength: float, device: int) -> void:
+	var trigger := InputEventJoypadMotion.new()
+	trigger.device = device
+	trigger.axis = JOY_AXIS_TRIGGER_RIGHT
+	trigger.axis_value = strength
+	flow.get_viewport().push_input(trigger, true)
+
 func shoot_target(flow, radius_offset: float) -> void:
 	var camera: Camera3D = flow._player.get_node("Head/Camera3D")
 	var target = flow._spawner._current_target
@@ -31,7 +38,8 @@ func shoot_target(flow, radius_offset: float) -> void:
 		+ camera.global_basis.x * radius * radius_offset
 	await physics_frame
 	await physics_frame
-	flow._player._shoot(1.0)
+	for pressure: float in [0.15, 0.52, 0.8, 1.0, 0.46, 0.55, 0.0]:
+		send_trigger(flow, pressure, flow._device)
 	await settle()
 
 func run() -> void:
@@ -68,10 +76,10 @@ func run() -> void:
 		check(crosshair.global_position.is_equal_approx(Vector2(resolution) / 2.0), "crosshair drawing origin stays centered at %s" % str(resolution))
 		check(crosshair.size.is_equal_approx(Vector2.ZERO), "crosshair has no font-box offset at %s" % str(resolution))
 	viewport.size = Vector2i(1920, 1080)
-	flow._device = -1
+	flow._device = 12
 	flow._baseline = 180.0
-	flow._queue.assign([{"speed": 180.0, "seed": 4815}, {"speed": 216.0, "seed": 4815}])
-	flow._practice = false
+	flow._speeds.assign([180.0, 216.0])
+	flow._session_seed = 4815
 	flow._start_round()
 	await settle()
 	flow._player._movement_enabled = false
@@ -109,6 +117,15 @@ func run() -> void:
 	var ray: RayCast3D = camera.get_node("RayCast3D")
 	var ray_direction := (ray.to_global(ray.target_position) - ray.global_position).normalized()
 	check(ray_direction.dot(-camera.global_basis.z) > 0.9999, "shooting ray points through the visible center")
+	var bumper := InputEventJoypadButton.new()
+	bumper.device = flow._device
+	bumper.button_index = JOY_BUTTON_RIGHT_SHOULDER
+	bumper.pressed = true
+	flow.get_viewport().push_input(bumper, true)
+	send_trigger(flow, 1.0, 13)
+	send_trigger(flow, 0.0, 13)
+	send_trigger(flow, 0.25, flow._device)
+	check(flow._shots == 0, "bumper, another pad's RT, and a partial squeeze do not shoot")
 	await shoot_target(flow, 1.4)
 	check(flow._hits == 0 and flow._shots == 1, "shot outside visible target misses")
 	await shoot_target(flow, 0.0)
@@ -118,11 +135,10 @@ func run() -> void:
 	for hit in range(2, Benchmark.TARGET_COUNT):
 		check(flow._spawner._stage_index == hit / Benchmark.HITS_PER_STAGE, "real shots progress through stage for hit %d" % hit)
 		await shoot_target(flow, 0.0)
-	check(flow._search_results.size() == 1, "nine real hits complete the measured round")
+	check(flow._search_results.size() == 1, "three real hits complete the measured round")
 	if flow._search_results.size() == 1:
-		check(flow._search_results[0].hits == 9 and flow._search_results[0].shots == 10, "measurement records real hits and misses")
-		check(is_equal_approx(flow._search_results[0].accuracy, 0.9), "measurement accuracy reflects actual raycast results")
-	flow._start_round()
+		check(flow._search_results[0].hits == 3 and flow._search_results[0].shots == 4, "measurement records real hits and misses")
+		check(is_equal_approx(flow._search_results[0].accuracy, 0.75), "measurement accuracy reflects actual raycast results")
 	await settle()
 	for i in range(3):
 		check(is_equal_approx(flow._spawner.stages[i].target_radius, measured_radii[i]), "candidate %d uses the same target geometry" % i)

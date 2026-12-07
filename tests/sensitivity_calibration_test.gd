@@ -1,13 +1,17 @@
 extends SceneTree
 ## Run against a disposable user-data directory; never a player's normal saves.
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
 var Flow: Script
 
 var failures: int = 0
 var checks: int = 0
 
 func _initialize() -> void:
-	run.call_deferred()
+	if "--verify-reload" in OS.get_cmdline_user_args():
+		verify_reload.call_deferred()
+	else:
+		run.call_deferred()
 
 func check(condition: bool, message: String) -> void:
 	checks += 1
@@ -20,29 +24,64 @@ func settle() -> void:
 	await process_frame
 	await process_frame
 
-func measurement(speed: float, seconds: float, shots: int = 9, hits: int = 9) -> Dictionary:
+func measurement(speed: float, seconds: float, shots: int = 3, hits: int = 3) -> Dictionary:
 	var times: Array[float] = []
 	return Benchmark.result(speed, seconds, shots, hits, times)
 
+func read_export(message: String) -> Dictionary:
+	var path := message.get_slice(" to ", 1)
+	var json_path := path.path_join("sensitivity.json")
+	check(FileAccess.file_exists(json_path), "the export receipt points to a saved report")
+	if not FileAccess.file_exists(json_path):
+		return {}
+	return JSON.parse_string(FileAccess.get_file_as_string(json_path))
+
+func set_axis(device: int, axis: JoyAxis, strength: float) -> void:
+	var motion := InputEventJoypadMotion.new()
+	motion.device = device
+	motion.axis = axis
+	motion.axis_value = strength
+	Input.parse_input_event(motion)
+	Input.flush_buffered_events()
+
+## Send a real Godot axis event. Measure the player's yaw at a fixed delta,
+## then release the virtual stick before the next frame.
+func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAxis = JOY_AXIS_LEFT_X) -> float:
+	set_axis(device, axis, strength)
+	var initial: float = player.rotation.y
+	player._process(0.25)
+	var degrees := rad_to_deg(angle_difference(initial, player.rotation.y))
+	set_axis(device, axis, 0.0)
+	return -degrees
+
 func run() -> void:
 	Flow = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
-	var original := measurement(100, 20)
-	var faster := measurement(120, 17)
+	var original := measurement(100, 6)
+	var faster := measurement(120, 5)
 	check(Benchmark.improves(faster, original), "faster accurate candidate wins")
-	check(not Benchmark.improves(measurement(120, 17, 12), original), "accuracy loss rejects candidate")
-	check(not Benchmark.improves(measurement(120, 19.5), original), "small gain keeps baseline")
-	check(not Benchmark.improves(measurement(120, 10, 8, 8), original), "incomplete round rejected")
+	check(not Benchmark.improves(measurement(120, 5.8), original), "small gain keeps baseline")
+	check(not Benchmark.improves(measurement(120, 3, 2, 2), original), "incomplete round rejected")
 	check(not Benchmark.improves(measurement(120, 0), original), "zero-time round rejected")
-	check(not Benchmark.improves(measurement(120, 76), original), "timeout rejected")
-	check(not Benchmark.improves(measurement(120, 17, 0), original), "missing shot data rejected")
-	var results: Array[Dictionary] = [measurement(80, 24), faster, original]
+	check(not Benchmark.improves(measurement(120, 10.1), original), "timeout rejected")
+	check(not Benchmark.improves(measurement(120, 5, 0), original), "missing shot data rejected")
+	var results: Array[Dictionary] = [measurement(80, 7), faster, original]
 	check(Benchmark.choose(results, 100).speed == 120, "choose independent of trial order")
 	check(Benchmark.choose(results, 90).is_empty(), "missing baseline rejects recommendation")
 	check(Benchmark.candidates(1) == [1.0, 144.0, 216.0], "very low baseline includes usable alternatives")
 	check(Benchmark.candidates(720).size() == 2, "upper boundary candidates deduplicated")
-	check(not Benchmark.improves(measurement(120, 21), original), "failed holdout does not validate")
+	var precise := measurement(80, 6)
+	var less_precise := measurement(100, 6, 5)
+	check(Benchmark.improves(precise, less_precise), "fewer misses at the same pace can recommend a lower sensitivity")
+	check(Benchmark.improves(measurement(120, 4, 4), original), "a large time gain can offset one extra miss")
+	check(not Benchmark.improves(measurement(120, 5, 4), original), "a marginal time gain cannot offset one extra miss")
+	check(not Benchmark.improves(measurement(120, 2, 5), original), "large accuracy loss cannot win by rushing")
+	var competing: Array[Dictionary] = [less_precise, measurement(120, 5, 4), precise]
+	check(Benchmark.choose(competing, 100).speed == 80, "ranks eligible candidates by accuracy-adjusted time")
 	var saves = root.get_node("SaveManager")
+	for key in ["controller_vertical_sensitivity", "controller_response_curve", "sensitivity_profile"]:
+		saves.settings.get_file().set_value("controls", key, null)
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
+	check(saves.get_controller_rates() == Vector2(100, 100) and saves.get_controller_curve() == "linear", "legacy scalar saves retain their original feel")
 	var global = root.get_node("Global")
 	global.current_scenario = global.scenarios["random"]
 	var flow = load("res://tests/simulated_sensitivity_calibration.gd").new()
@@ -50,41 +89,52 @@ func run() -> void:
 	current_scene = flow
 	await settle()
 	check(flow._phase == Flow.Phase.SETUP, "setup screen opens")
+	check("in 1 second." in Benchmark.turn_around_hint(180.0) and "in 0.5 seconds." in Benchmark.turn_around_hint(360.0), "full-stick example converts both turn speeds to a half-turn time")
+	check(not flow._manual_speed.is_visible_in_tree(), "manual entry stays out of the way when comparing speeds")
+	var manual_toggle: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Set speed manually").front()
+	manual_toggle.pressed.emit()
+	check(flow._manual_speed.is_visible_in_tree(), "manual speed entry is still accessible")
 	check(flow._start_button.disabled == Input.get_connected_joypads().is_empty(), "start gated on physical controller")
 	flow._manual_speed.get_line_edit().text = "110.0"
 	flow._save_manual()
 	check(is_equal_approx(float(saves.settings.get_data("controls", "controller_sensitivity")), 110.0), "manual text entry applies and saves")
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
 	flow._show_setup()
-	flow._device = 0
-	flow._baseline = 100.0
-	flow._session_seed = 12345
-	flow._queue.assign([{"speed": 100.0, "seed": 12345}, {"speed": 80.0, "seed": 12345}, {"speed": 120.0, "seed": 12345}])
-	flow._show_ready()
+	flow._device = 12
+	flow._start_comparison()
 	var rounds := 0
-	while flow._phase != Flow.Phase.RESULTS and rounds < 12:
-		flow._start_round()
+	while flow._phase == Flow.Phase.RUNNING and rounds < 3:
 		await settle()
 		check(is_instance_valid(flow._player), "round creates player")
 		check(flow._player.controller_only, "benchmark accepts only selected controller")
-		check(is_equal_approx(flow._player.controller_sensitivity_override, float(flow._queue[flow._index].speed)), "trial speed applied temporarily")
+		check(is_equal_approx(flow._player.controller_sensitivity_override, float(flow._speeds[flow._index])), "trial speed applied temporarily")
+		check(is_equal_approx(quarter_second_turn(flow._player, 12), float(flow._speeds[flow._index]) / 4.0), "trial speed changes measured camera yaw")
+		check(is_zero_approx(quarter_second_turn(flow._player, 13)), "second controller cannot aim during the trial")
 		var mouse := InputEventMouseMotion.new()
 		mouse.screen_relative = Vector2(80, 0)
 		var old_rotation: Vector3 = flow._player.rotation
 		flow._player._input(mouse)
 		check(flow._player.rotation.is_equal_approx(old_rotation), "mouse cannot contaminate benchmark")
 		if rounds == 0:
+			check(is_zero_approx(quarter_second_turn(flow._player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim during calibration")
 			flow._pause_round()
 			var elapsed: float = flow._elapsed
 			flow._process(5.0)
 			check(flow._elapsed == elapsed and flow._phase == Flow.Phase.PAUSED, "paused time excluded")
 			flow._resume_round()
 			check(flow._phase == Flow.Phase.RUNNING, "resume restores round")
-		var total := 3 if flow._practice else Benchmark.TARGET_COUNT
-		var speed: float = flow._queue[flow._index].speed
-		var duration := 17.0 if is_equal_approx(speed, 120.0) else (24.0 if is_equal_approx(speed, 80.0) else 20.0)
-		if flow._validation:
-			duration = 16.0 if is_equal_approx(speed, 120.0) else 20.0
+		var total := Benchmark.TARGET_COUNT
+		var speed: float = flow._speeds[flow._index]
+		check(flow._round_cue.visible and ("%.1f°/s" % speed) in flow._round_cue.text, "each round announces its speed near the crosshair")
+		check(flow._covered_areas().size() == 2, "targets avoid the visible speed cue")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE * 0.5
+		flow._update_hud()
+		check(is_equal_approx(flow._round_cue.modulate.a, 0.5), "round cue fades with active round time")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE
+		flow._update_hud()
+		check(not flow._round_cue.visible and flow._covered_areas().size() == 1, "cue clears without delaying the round")
+		check(flow._speed_label(speed) in flow._hud_text.text and ("%.1f°/s" % speed) in flow._hud_text.text, "HUD identifies this round's speed and its relation to the saved speed")
+		var duration := 5.0 if is_equal_approx(speed, 120.0) else (7.0 if is_equal_approx(speed, 80.0) else 6.0)
 		for hit in range(total):
 			flow._elapsed = duration * (hit + 1.0) / total
 			flow._player.shooted.emit()
@@ -92,40 +142,76 @@ func run() -> void:
 			await settle()
 		check(saves.settings.get_data("controls", "controller_sensitivity") == 100.0, "trial never changes saved setting")
 		rounds += 1
-	check(rounds == 10, "3 search and 2 holdout rounds, each with practice")
-	check(flow._search_results.size() == 3 and flow._validation_results.size() == 2, "search and holdout measurements separate")
-	check(flow._validated and flow._recommendation.speed == 120, "full flow validates winning candidate")
-	flow._apply_recommendation()
+	check(rounds == 3 and flow._phase == Flow.Phase.RESULTS, "reaches results in three automatic rounds")
+	check(flow._search_results.size() == 3 and rounds * Benchmark.TARGET_COUNT == 9, "at most nine targets in total")
+	check(flow._recommendation.speed == 120, "quick comparison selects winning candidate")
+	check("1.00 s sooner with no misses" in flow._result_explanation(), "results describe the measured time gain")
+	var export_button: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export results").front()
+	export_button.pressed.emit()
+	var receipt: Label = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported ")).front()
+	var exported := read_export(receipt.text)
+	check(exported.settings_source == "comparison_recommendation" and exported.settings.yaw_deg_per_s == 120.0 and saves.get_controller_sensitivity() == 100.0, "exporting a winner keeps the running baseline unchanged")
+	check(exported.comparison.rounds.size() == 3 and exported.comparison.frame_samples_by_speed.size() == 3 and not exported.comparison.frame_samples_by_speed[0].samples.is_empty(), "the completed comparison exports measured rounds and per-frame stick evidence")
+	for row: Dictionary in exported.comparison.rounds:
+		check(is_equal_approx(row.adjusted_seconds, row.elapsed_seconds / row.accuracy) and row.target_seconds.size() == 3, "serialized round scores agree with the game")
+	var apply_button: Button = flow._body.find_children("*", "Button", true, false)[0]
+	check(apply_button.text == "Apply recommendation", "results show the Apply action")
+	apply_button.pressed.emit()
 	check(saves.settings.get_data("controls", "controller_sensitivity") == 120.0, "apply persists winner")
+	check("100.0°/s → 120.0°/s" in flow._status.text, "confirmation shows old and new speeds even without hardware")
 	var profile: Dictionary = saves.settings.get_data("controls", "sensitivity_profile")
-	check(profile.validated and profile.validation.size() == 2, "profile retains validation evidence")
+	var saved_export: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export saved comparison").front()
+	saved_export.pressed.emit()
+	var applied := read_export(flow._status.text)
+	check(applied.settings_source == "saved" and applied.comparison.rounds == exported.comparison.rounds and applied.comparison.frame_samples_by_speed == exported.comparison.frame_samples_by_speed, "Apply preserves frame samples for immediate export too")
+	var reopened = load("res://tests/simulated_sensitivity_calibration.gd").new()
+	root.add_child(reopened)
+	reopened._export_saved_comparison(profile)
+	var historic := read_export(reopened._status.text)
+	check(historic.comparison.rounds == applied.comparison.rounds and not historic.comparison.has("frame_samples_by_speed"), "reopened comparison exports saved scores without claiming it has frame samples")
+	reopened.queue_free()
+	check(profile.method == "quick_comparison" and not profile.validated and profile.search.size() == 3, "profile identifies quick-test evidence")
+	var original_path: String = saves.settings._path
+	saves.settings._path = "user://missing-save-directory/settings.cfg"
+	check(saves.save_controller_sensitivity(42.0) != OK, "reports a failed controller settings write")
+	check(saves.get_controller_sensitivity() == 120.0 and saves.settings.get_data("controls", "sensitivity_profile") == profile,
+		"failed save restores the active controller speed and evidence")
+	saves.settings._path = original_path
 	saves.settings.load_data()
 	check(saves.settings.get_data("controls", "controller_sensitivity") == 120.0, "applied setting survives reload from disk")
-	flow._baseline = 100.0
-	flow._validation_results.assign([measurement(100, 20), measurement(120, 22)])
-	flow._evaluate_validation()
-	check(not flow._validated and flow._phase == Flow.Phase.RESULTS, "failed holdout shows no recommendation")
 	var before: float = saves.settings.get_data("controls", "controller_sensitivity")
-	flow._queue.assign([{"speed": 140.0, "seed": 12}])
-	flow._index = 0
-	flow._practice = true
-	flow._start_round()
+	flow._start_comparison()
 	await settle()
 	flow._on_controller_changed(9, false)
 	check(flow._phase == Flow.Phase.RUNNING, "unrelated controller disconnect does not stop trial")
-	flow._on_controller_changed(0, false)
+	flow._on_controller_changed(12, false)
 	check(flow._phase == Flow.Phase.INTERRUPTED and not is_instance_valid(flow._scenario), "disconnect discards active round")
 	check(saves.settings.get_data("controls", "controller_sensitivity") == before, "disconnect preserves saved setting")
 	flow._cancel()
 	check(flow._phase == Flow.Phase.SETUP, "cancel returns to setup")
-	flow._start_round()
-	await settle()
-	flow._process(76.0)
-	check(flow._phase == Flow.Phase.INTERRUPTED, "timeout interrupts instead of recommending")
-	flow._validated = false
-	flow._recommendation = faster
+	flow._start_comparison()
+	for index in 3:
+		await settle()
+		check(flow._index == index and flow._phase == Flow.Phase.RUNNING, "timeout advances to the next speed")
+		flow._process(10.0)
+		await settle()
+	check(flow._phase == Flow.Phase.RESULTS and flow._recommendation.is_empty(), "zero hits reaches results within 30 seconds")
+	flow._export_results()
+	receipt = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported ")).front()
+	var timed_out := read_export(receipt.text)
+	check(timed_out.settings_source == "comparison_baseline" and timed_out.comparison.rounds.all(func(r): return r.adjusted_seconds == null and r.accuracy == 0 and not r.completed), "timeout export preserves zero hits without manufacturing a score")
+	check("Time ran out at your saved speed" in flow._result_explanation(), "unfinished baseline explains why the game cannot suggest a speed")
+	for entry in flow._search_results:
+		check(entry.seconds == 10.0 and not entry.valid, "a timed-out speed is recorded and excluded")
 	flow._apply_recommendation()
-	check(saves.settings.get_data("controls", "controller_sensitivity") == before, "unvalidated recommendation cannot be applied")
+	check(saves.get_controller_sensitivity() == before, "timeouts preserve the saved value")
+	flow._search_results.assign([measurement(before, 5.5, 4), measurement(90, 6.0, 3)])
+	flow._recommendation = Benchmark.choose(flow._search_results, before)
+	flow._show_results()
+	check("0.50 s later with no misses, compared with 1 miss" in flow._result_explanation(), "results explain why a slower clean round won")
+	check("Fewer misses gave you the better score." in flow._result_explanation(), "slower winners explain the tradeoff in plain language")
+	var table: GridContainer = flow._body.find_children("*", "GridContainer", true, false).front()
+	check(table.get_child(5).text == "5.50 s" and table.get_child(6).text == "1" and table.get_child(7).text == "7.33 s", "results distinguish elapsed time, misses and penalized time")
 	flow._clear_round()
 	flow.queue_free()
 	await settle()
@@ -146,6 +232,232 @@ func run() -> void:
 	selection._select_calibration("sensitivity")
 	selection._start_calibration()
 	await settle()
-	check(current_scene.scene_file_path.ends_with("sensitivity_calibration.tscn"), "menu routes sensitivity to new flow")
+	check(current_scene.scene_file_path.ends_with("look_tuning.tscn"), "sensitivity opens directly in the live range")
+	await verify_live_tuning(saves, global)
+	change_scene_to_file(global.MAIN_MENU_PATH)
+	await settle()
+	selection = current_scene.get_node("RightControl/SelectCalibration")
+	selection._select_calibration("compare_speeds")
+	selection._start_calibration()
+	await settle()
+	check(current_scene.scene_file_path.ends_with("sensitivity_calibration.tscn"), "optional speed comparison remains reachable")
 	print("SENSITIVITY TESTS: %d checks, %d failures" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+func pad_button(device: int, button: JoyButton) -> void:
+	for down in [true, false]:
+		set_button(device, button, down)
+
+func set_button(device: int, button: JoyButton, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = button
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func press_escape() -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_ESCAPE
+		event.pressed = down
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+
+func click_button(button: Button) -> void:
+	var center := button.get_global_rect().get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = center
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = center
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
+func verify_live_tuning(saves, global) -> void:
+	var live = current_scene
+	var look = live.look
+	# Godot's default menu arrows listen to stick 0. Aiming with that same
+	# device must never nudge the focused slider.
+	live.player.controller_device = 0
+	look.yaw_slider.grab_focus()
+	var old_rates: Vector2 = saves.get_controller_rates()
+	look.yaw_slider.value = 180
+	look.pitch_slider.value = 90
+	check("in 1 second." in look.get_node("%TurnAround").text, "live turn-around example uses horizontal speed independently of vertical speed")
+	look.yaw_slider.value = 360
+	check("in 0.5 seconds." in look.get_node("%TurnAround").text, "moving the slider updates the example immediately")
+	look.yaw_slider.value = 180
+	var linear_turn := quarter_second_turn(live.player, 0, 0.6)
+	check(is_equal_approx(linear_turn, 22.5), "half effective stick travel gives half horizontal speed on Linear")
+	check(look.yaw_slider.value == 180, "left stick aims without changing focused slider")
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(look.rates() == Vector2(180, 105), "D-pad adjusts only the selected axis")
+	pad_button(0, JOY_BUTTON_DPAD_LEFT)
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(look.curve() == "precision", "D-pad selects Precision while previewing")
+	var precision_turn := quarter_second_turn(live.player, 0, 0.6)
+	check(is_equal_approx(precision_turn, 11.25), "Precision quarters speed at half effective tilt")
+	var same_player = live.player
+	set_button(0, JOY_BUTTON_X, true)
+	check(live.player == same_player and live.player.preview_rates == old_rates and live.player.preview_curve == "linear", "holding X restores both saved axes and curve on the same player")
+	check(is_equal_approx(quarter_second_turn(live.player, 0, 0.6), old_rates.x / 8.0), "saved settings actually change the measured camera turn while held")
+	pad_button(0, JOY_BUTTON_A)
+	check(not live.get_node("%Confirmation").visible and saves.get_controller_rates() == old_rates, "holding a reference cannot accidentally save")
+	set_button(1, JOY_BUTTON_X, false)
+	check(live.player.preview_curve == "linear", "another pad cannot end the comparison")
+	set_button(0, JOY_BUTTON_X, false)
+	check(live.player.preview_rates == Vector2(180, 90) and is_equal_approx(quarter_second_turn(live.player, 0, 0.6), precision_turn), "release restores the draft camera response")
+	set_button(0, JOY_BUTTON_X, true)
+	live._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(live.player.preview_curve == "precision", "losing focus releases the comparison")
+	set_button(0, JOY_BUTTON_X, false)
+	set_axis(0, JOY_AXIS_LEFT_X, 0.6)
+	live._process(0.0)
+	check("50%" in live.get_node("%Reading").text and "25%" in live.get_node("%Reading").text, "live graph readout matches actual camera response")
+	set_axis(0, JOY_AXIS_LEFT_X, 0.0)
+	var shots := [0]
+	live.player.shooted.connect(func(): shots[0] += 1)
+	pad_button(0, JOY_BUTTON_RIGHT_SHOULDER)
+	check(shots[0] == 0, "right bumper does not fire in the tuning range")
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	check(shots[0] == 1, "RT fires one shot in the tuning range")
+	var full_turn := quarter_second_turn(live.player, 0)
+	check(is_equal_approx(full_turn, 45.0), "both curves retain the same full-stick turn speed")
+	var camera: Camera3D = live.player.get_node("Head/Camera3D")
+	var before := camera.rotation.x
+	set_axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	live.player._process(0.25)
+	set_axis(0, JOY_AXIS_LEFT_Y, 0.0)
+	check(is_equal_approx(rad_to_deg(camera.rotation.x - before), 22.5), "vertical preview uses its own speed")
+	check(saves.get_controller_rates() == old_rates and saves.get_controller_curve() == "linear", "preview edits stay local")
+	pad_button(0, JOY_BUTTON_B)
+	check(live.get_node("%Confirmation").visible and live.get_node("%KeepTuning").has_focus(), "Back opens discard with Keep tuning selected")
+	var yaw_before: float = live.player.rotation.y
+	set_axis(0, JOY_AXIS_LEFT_X, 1)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 1)
+	await settle()
+	check(is_equal_approx(live.player.rotation.y, yaw_before) and shots[0] == 1, "the confirmation blocks aiming and shooting")
+	set_axis(0, JOY_AXIS_LEFT_X, 0)
+	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 0)
+	pad_button(0, JOY_BUTTON_A)
+	check(not live.get_node("%Confirmation").visible and look.curve_button.has_focus(), "keeping edits restores the selected control")
+	check(look.rates() == Vector2(180, 90) and look.curve() == "precision", "keeping edits restores the preview")
+	press_escape()
+	check(live.get_node("%Confirmation").visible, "Escape also protects unsaved settings")
+	press_escape()
+	check(not live.get_node("%Confirmation").visible, "Escape in confirmation returns to tuning")
+	click_button(live.get_node("%Discard"))
+	await settle()
+	check(live.get_node("%Confirmation").visible, "clicking Discard opens the same prompt")
+	click_button(live.get_node("%KeepTuning"))
+	check(not live.get_node("%Confirmation").visible, "the mouse can keep edits too")
+	pad_button(0, JOY_BUTTON_B)
+	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
+	check(live.get_node("%Finish").has_focus(), "D-pad can select Discard changes")
+	pad_button(0, JOY_BUTTON_A)
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH and saves.get_controller_rates() == old_rates, "discard returns to menu without saving")
+	change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
+	await settle()
+	live = current_scene
+	live.player.controller_device = 0
+	live.look.yaw_slider.value = 120
+	live.look.pitch_slider.value = 60
+	live.look.curve_button.button_pressed = true
+	var settings_path: String = saves.settings._path
+	saves.settings._path = "user://missing-profile-folder/settings.cfg"
+	pad_button(0, JOY_BUTTON_A)
+	saves.settings._path = settings_path
+	check(not live.get_node("%Confirmation").visible and "Could not save" in live.get_node("%Device").text, "a failed write keeps the editor open and reports the error")
+	check(saves.get_controller_rates() == old_rates and live.look.rates() == Vector2(120, 60), "failed saves preserve both saved and preview values")
+	pad_button(0, JOY_BUTTON_A)
+	check(live.get_node("%ConfirmationTitle").text == "Sensitivity saved", "saving shows a receipt after the write")
+	check(live.get_node("%SummaryYaw").text == "120.0°/s" and live.get_node("%SummaryPitch").text == "60.0°/s" and live.get_node("%SummaryCurve").text == "Precision", "receipt lists settings saved for Play")
+	check(live.get_node("%Finish").has_focus() and not live.get_node("%KeepTuning").visible, "receipt has one focused Done action")
+	pad_button(0, JOY_BUTTON_Y)
+	var receipt: String = live.get_node("%ConfirmationMessage").text
+	var manual := read_export(receipt)
+	check(manual.settings.radial_exponent == 2 and manual.settings.pitch_deg_per_s == 60 and manual.settings.half_turn_seconds == 1.5 and not manual.has("comparison"), "saved tuning exports both axes and its true radial exponent without trial results")
+	var xml_path := receipt.get_slice(" to ", 1).path_join("LibreAim-Left-Stick.xml")
+	var xml := XMLParser.new()
+	check(xml.open(xml_path) == OK and "<LSOutputCurveMode>quadratic</LSOutputCurveMode>" in FileAccess.get_file_as_string(xml_path), "Precision emits a parseable DS4Windows curve profile")
+	check(SensitivityExport.write_bundle(manual, xml_path).error != OK, "a blocked export destination reports failure")
+	pad_button(0, JOY_BUTTON_A)
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "save is available immediately with zero hits")
+	check(saves.get_controller_rates() == Vector2(120, 60) and saves.get_controller_curve() == "precision", "save commits both axes and curve together")
+	check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "tuning retires scores for the old settings")
+	change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
+	await settle()
+	live = current_scene
+	live.look.yaw_slider.value = 135
+	live.get_node("%ExportLook").pressed.emit()
+	var preview := read_export(live.get_node("%Device").text)
+	check(preview.settings_source == "preview" and preview.settings.yaw_deg_per_s == 135 and saves.get_controller_rates().x == 120, "exporting the preview leaves saved settings intact")
+	live.look.yaw_slider.value = 120
+	press_escape()
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "restoring all settings makes Back exit without a prompt")
+	var diag := Vector2(0.3, 0.4)
+	check(Benchmark.response(diag, "precision").is_equal_approx(Vector2(0.15, 0.2)), "radial curve preserves diagonal direction")
+	check(Benchmark.scale_rates(Vector2(120, 60), 180) == Vector2(180, 90), "optional comparison preserves vertical-to-horizontal ratio")
+	print("90 deg/s pitch at full stick: 22.50 degrees in 0.25s; 180 deg/s yaw at half travel: %.2f Linear, %.2f Precision" % [linear_turn, precision_turn])
+
+## A second engine process starts directly from the saved recommendation.
+func verify_reload() -> void:
+	var saves = root.get_node("SaveManager")
+	var global = root.get_node("Global")
+	check(saves.get_controller_rates() == Vector2(120, 60) and saves.get_controller_curve() == "precision",
+		"chosen axes and stick curve survive a full restart")
+	global.current_scenario = global.scenarios["random"]
+	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
+	await settle()
+	var player = current_scene._scenario.get_player()
+	var applied_turn := quarter_second_turn(player, 12)
+	check(is_equal_approx(quarter_second_turn(player, 12, 0.6), 7.5), "Play uses the saved curve after restart")
+	check(is_zero_approx(quarter_second_turn(player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim in Play")
+	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
+	check(player._get_movement_input().is_zero_approx(), "aiming leaves movement centered")
+	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
+	set_axis(12, JOY_AXIS_RIGHT_Y, -1.0)
+	check(player._get_movement_input().is_equal_approx(Vector2.UP), "right stick moves forward")
+	set_axis(12, JOY_AXIS_RIGHT_Y, 0.0)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	check(not current_scene._timer.is_stopped(), "RT fires the first shot and starts normal Play")
+	check(is_equal_approx(applied_turn, 30.0), "reloaded 120 degrees/s recommendation turns 30 degrees in Play")
+	print("Applied recommendation in Play: %.2f degrees in 0.25 s" % applied_turn)
+	var controls = current_scene.find_child("ControllerSpeed", true, false)
+	check(controls is HSlider, "pause settings expose the saved controller speed")
+	if controls is HSlider:
+		check(is_equal_approx(controls.value, 120.0), "Controls displays the applied benchmark winner")
+		controls.value = 60.0
+		var manual_turn := quarter_second_turn(player, 12)
+		check(is_equal_approx(manual_turn, 15.0), "editing Controls changes the existing player's turn rate")
+		print("Manual setting in Play: %.2f degrees in 0.25 s" % manual_turn)
+		saves.settings.load_data()
+		check(saves.settings.get_data("controls", "controller_sensitivity") == 60.0, "manual Controls value survives reload")
+		check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "manual change clears superseded recommendation metadata")
+	global.current_scenario = global.scenarios["tracking"]
+	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
+	await settle()
+	player = current_scene._scenario.get_player()
+	var shots: Array[int] = [0]
+	player.shooted.connect(func(): shots[0] += 1)
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	player._process(0.11)
+	player._process(0.11)
+	check(shots[0] == 2, "holding RT sustains fire in Tracking")
+	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	player._process(0.11)
+	check(shots[0] == 2, "releasing RT stops sustained fire")
+	unload_current_scene()
+	await settle()
+	print("SENSITIVITY RELOAD TESTS: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)

@@ -53,6 +53,9 @@ func _set_current_calibration_description(type: String) -> void:
 ## Loads the calibration mode
 func _start_calibration() -> void:
 	if Global.current_calibration.get("id", "") == "sensitivity":
+		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
+		return
+	if Global.current_calibration.get("id", "") == "compare_speeds":
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/sensitivity_calibration.tscn")
 		return
 	if Global.current_calibration.get("id", "") == "deadzone":

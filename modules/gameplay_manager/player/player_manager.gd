@@ -3,7 +3,6 @@ extends CharacterBody3D
 ## First person character controller
 
 const DeadzoneBenchmark = preload("res://modules/gameplay_manager/calibration/deadzone_benchmark.gd")
-const ControllerSensitivity = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 
 signal shooted ## When player shoots
 signal missed ## When player mises a shot
@@ -26,10 +25,15 @@ var _max_jumps := 2
 var _mouse_sensitivity: float = 0.01
 var _speed: int = 5
 var _shoot_machinegun: bool = false
+var _held_shoot_axes: Dictionary[Vector2i, bool] = {}
 var _movement_enabled: bool = true
 ## Calibration uses one controller and a temporary speed, in degrees/second.
 var controller_only: bool = false
 var controller_device: int = -1
+var _saved_rates := Vector2.ONE * 180.0
+var _saved_curve := "linear"
+var preview_rates := Vector2.ZERO
+var preview_curve := ""
 var controller_sensitivity_override: float = -1.0
 ## Temporary deadzone profile for controller_only mode. When empty, the saved
 ## profile for that controller is used, as in normal Play.
@@ -42,7 +46,20 @@ var _curve_recording_start_usec: int = 0
 func _ready() -> void:
 	_camera.fov = SaveManager.settings.get_data("video", "fov")
 	_mouse_sensitivity = _get_mouse_sensitivity()
+	_saved_rates = SaveManager.get_controller_rates()
+	_saved_curve = SaveManager.get_controller_curve()
 	SaveManager.settings.data_updated.connect(_on_settings_data_updated)
+	Input.joy_connection_changed.connect(_on_joy_connection_changed)
+
+func _on_joy_connection_changed(device: int, connected: bool) -> void:
+	if not connected:
+		for key: Vector2i in _held_shoot_axes.keys():
+			if key.x == device:
+				_held_shoot_axes.erase(key)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_DISABLED:
+		_held_shoot_axes.clear()
 
 func _input(event: InputEvent) -> void:
 	if controller_only and (not (event is InputEventJoypadButton or event is InputEventJoypadMotion) or event.device != controller_device):
@@ -50,11 +67,26 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		rotate_y(-event.screen_relative.x * _mouse_sensitivity)
 		_rotate_camera(-event.screen_relative.y * _mouse_sensitivity)
-	if _shoot_machinegun == false:
-		if event.is_action_pressed("shoot"):
-			_shoot(1)
+	if not _shoot_machinegun and _single_shot_pressed(event):
+		_shoot(1)
 	if event.is_action_pressed("jump") and _movement_enabled:
 		_jump()
+
+func _single_shot_pressed(event: InputEvent) -> bool:
+	if not event is InputEventJoypadMotion:
+		return event.is_action_pressed("shoot")
+	if not event.is_action("shoot"):
+		return false
+	# A trigger sends many motion events per squeeze. Rearm below the press
+	# threshold so a gradual pull or jitter counts as a single attempt.
+	var key := Vector2i(event.device, event.axis)
+	var threshold := InputMap.action_get_deadzone("shoot")
+	if absf(event.axis_value) <= threshold * 0.6:
+		_held_shoot_axes.erase(key)
+	elif event.is_action_pressed("shoot", false, true) and not _held_shoot_axes.has(key):
+		_held_shoot_axes[key] = true
+		return true
+	return false
 
 func _process(delta: float) -> void:
 	if _shoot_machinegun == true:
@@ -100,25 +132,31 @@ func _on_settings_data_updated(category: String, id: String, value: Variant) -> 
 	if category == "controls" and id in ["sensitivity", "sensitivity_game", "sensitivity_game_value"]:
 		_mouse_sensitivity = _get_mouse_sensitivity()
 
+	if category == "controls" and id in ["controller_sensitivity", "controller_vertical_sensitivity", "controller_response_curve"]:
+		_saved_rates = SaveManager.get_controller_rates()
+		_saved_curve = SaveManager.get_controller_curve()
+
 func _get_mouse_sensitivity() -> float:
 	var user_sensitivity: float = SaveManager.settings.get_data("controls", "sensitivity")
 	var conversion_sensitivity: float = SaveManager.settings.get_data("controls", "sensitivity_game_value")
 	return user_sensitivity * conversion_sensitivity
 
 func _handle_joypad_rotation(delta: float) -> void:
-	var joypad_dir := _get_controller_look()
-
-	var speed := controller_sensitivity_override if controller_sensitivity_override > 0 else get_controller_sensitivity()
+	var curve := _saved_curve if preview_curve.is_empty() else preview_curve
+	var joypad_dir := SaveManager.Sensitivity.response(_get_controller_look(), curve)
+	var rates := preview_rates if preview_rates != Vector2.ZERO else _saved_rates
+	if controller_sensitivity_override > 0:
+		rates = SaveManager.Sensitivity.scale_rates(rates, controller_sensitivity_override)
 
 	var yaw_before := rotation.y
 	var pitch_before := _camera.rotation.x
 
 	if joypad_dir.length() > 0:
-		rotate_y(-joypad_dir.x * deg_to_rad(speed) * delta)
-		_rotate_camera(-joypad_dir.y * deg_to_rad(speed) * delta)
+		rotate_y(-joypad_dir.x * deg_to_rad(rates.x) * delta)
+		_rotate_camera(-joypad_dir.y * deg_to_rad(rates.y) * delta)
 
 	if curve_recording_enabled and controller_only:
-		var raw_input := _read_controller_stick(controller_device)
+		var raw_input := _read_controller_left_stick(controller_device)
 
 		curve_samples.append({
 			"time": float(Time.get_ticks_usec() - _curve_recording_start_usec) / 1000000.0,
@@ -130,38 +168,41 @@ func _handle_joypad_rotation(delta: float) -> void:
 			"yaw_after": rotation.y,
 			"pitch_before": pitch_before,
 			"pitch_after": _camera.rotation.x,
-			"sensitivity": speed
+			"sensitivity": rates.x,
+			"vertical_sensitivity": rates.y,
+			"response_curve": curve
 		})
 
-## Right-stick aim, through the saved calibration when one matches
+## Left-stick aim, through its physical stick's saved calibration
 func _get_controller_look() -> Vector2:
 	if controller_only:
-		var raw := _read_controller_stick(controller_device)
+		var raw := _read_controller_left_stick(controller_device)
 		var profile := controller_deadzone_profile
 		if profile.is_empty():
 			# Calibration trials (e.g. sensitivity) aim like normal Play, so a
 			# drifting stick doesn't spoil them
 			var saved: Variant = _get_saved_deadzone_profile()
-			if DeadzoneBenchmark.is_compatible(saved, _get_controller_guid(controller_device)):
+			if saved is Dictionary and not saved.is_empty() and _get_controller_devices().has(controller_device) \
+					and DeadzoneBenchmark.is_compatible(saved, _get_controller_guid(controller_device)):
 				profile = saved
 		if profile.is_empty():
 			return _apply_default_look_deadzone(raw)
-		return DeadzoneBenchmark.apply(raw, profile.get("right_stick"))
+		return DeadzoneBenchmark.apply(raw, profile.get("left_stick"))
 	# Preserve existing input mappings when there is no applicable calibration.
-	if not _uses_default_stick_bindings(LOOK_ACTIONS, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, false):
+	if not _uses_default_look_bindings():
 		return Input.get_vector("look_left", "look_right", "look_up", "look_down")
-	var calibrated: Variant = _get_calibrated_stick("right", LOOK_ACTIONS)
+	var calibrated: Variant = _get_calibrated_stick("left", LOOK_ACTIONS)
 	if calibrated == null:
 		return Input.get_vector("look_left", "look_right", "look_up", "look_down")
 	return calibrated
 
-## Left-stick movement, through the saved calibration when one matches.
+## Right-stick movement, through its physical stick's saved calibration.
 ## Keys keep working alongside the stick.
 func _get_movement_input() -> Vector2:
 	var fallback := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if controller_only or not _uses_default_stick_bindings(MOVE_ACTIONS, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, true):
+	if controller_only or not _uses_default_stick_bindings(MOVE_ACTIONS, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, true):
 		return fallback
-	var calibrated: Variant = _get_calibrated_stick("left", MOVE_ACTIONS)
+	var calibrated: Variant = _get_calibrated_stick("right", MOVE_ACTIONS)
 	if calibrated == null:
 		return fallback
 	return (_get_key_vector(MOVE_ACTIONS) + calibrated).limit_length(1.0)
@@ -205,7 +246,7 @@ func _read_controller_left_stick(device: int) -> Vector2:
 	return DeadzoneBenchmark.read_left_stick(device)
 
 func _uses_default_look_bindings() -> bool:
-	return _uses_default_stick_bindings(LOOK_ACTIONS, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, false)
+	return _uses_default_stick_bindings(LOOK_ACTIONS, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, false)
 
 ## True if each action (left, right, up, down) is bound to its usual stick
 ## axis on any controller. With [param allow_keys], keys and mouse buttons may
@@ -254,7 +295,7 @@ func _apply_action_deadzone(raw: Vector2, actions: Array[String]) -> Vector2:
 
 ## Controller turn speed is independent of the mouse's per-pixel sensitivity.
 func get_controller_sensitivity() -> float:
-	return ControllerSensitivity.resolve_speed(SaveManager.settings.get_data("controls", "controller_sensitivity", ControllerSensitivity.DEFAULT_SPEED))
+	return SaveManager.get_controller_sensitivity()
 
 func _rotate_camera(amount: float) -> void:
 	_camera.rotate_x(amount)

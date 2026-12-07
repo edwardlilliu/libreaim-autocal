@@ -3,7 +3,7 @@ extends "res://modules/gameplay_manager/player/player_manager.gd"
 var devices: Array[int] = [17]
 var guids := {17: "test-controller", 23: "other-controller"}
 var sticks := {17: Vector2(0.47, -0.01), 23: Vector2.ZERO}
-var left_sticks := {17: Vector2(0.5, 0.0), 23: Vector2.ZERO}
+var left_sticks := {17: Vector2(0.47, 0.01), 23: Vector2.ZERO}
 
 func _get_controller_devices() -> Array[int]:
 	return devices
