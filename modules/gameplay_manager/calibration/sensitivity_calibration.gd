@@ -3,14 +3,19 @@ extends Node3D
 ## The existing aim-test scenario supplies its targets; ordinary Play is unchanged.
 
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
 const Crosshair = preload("res://modules/shared/crosshair.gd")
 const AIM_SCENE = preload("res://assets/default_data/custom_resources/calibrations/aim_test/scenario.tscn")
 const ACCENT := Color("a8e6cf")
+const CUE_HOLD := 1.0
+const CUE_FADE := 0.4
 
 enum Phase { SETUP, RUNNING, PAUSED, RESULTS, INTERRUPTED }
 var _phase: Phase = Phase.SETUP
 var _previous_scenario: Dictionary
 var _baseline: float
+var _baseline_rates: Vector2
+var _trial_curve: String
 var _device: int = -1
 var _device_name: String = ""
 var _device_guid: String = ""
@@ -35,6 +40,7 @@ var _body: VBoxContainer
 var _hud: Control
 var _hud_panel: PanelContainer
 var _hud_text: Label
+var _round_cue: Label
 var _device_picker: OptionButton
 var _start_button: Button
 var _manual_speed: SpinBox
@@ -98,6 +104,20 @@ func _build_ui() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(crosshair)
 	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_round_cue = Label.new()
+	_round_cue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_round_cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_round_cue.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_round_cue.add_theme_font_size_override("font_size", 22)
+	_round_cue.add_theme_stylebox_override("normal", _panel_style())
+	_round_cue.add_theme_color_override("font_color", ACCENT)
+	_hud.add_child(_round_cue)
+	_round_cue.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_round_cue.offset_left = -172
+	_round_cue.offset_right = 172
+	_round_cue.offset_top = 58
+	_round_cue.offset_bottom = 110
+	_round_cue.hide()
 	_hud.hide()
 
 func _panel_style() -> StyleBoxFlat:
@@ -182,6 +202,9 @@ func _show_setup(message: String = "") -> void:
 		manual_row.visible = not manual_row.visible
 		manual_hint.visible = manual_row.visible)
 	manual_toggle.toggle_mode = true
+	var saved: Variant = SaveManager.settings.get_data("controls", "sensitivity_profile", {})
+	if saved is Dictionary and saved.get("method") == "quick_comparison" and saved.has("original_vertical_speed"):
+		_button(_buttons(), "Export saved comparison", _export_saved_comparison.bind(saved))
 	_status = _label(message, 20, ACCENT)
 	_refresh_controllers()
 	if not _start_button.disabled:
@@ -229,7 +252,9 @@ func _begin_session() -> void:
 	_start_comparison()
 
 func _start_comparison() -> void:
-	_baseline = _saved_speed()
+	_baseline_rates = SaveManager.get_controller_rates()
+	_baseline = _baseline_rates.x
+	_trial_curve = SaveManager.get_controller_curve()
 	_session_seed = randi_range(1, 100000000)
 	_search_results.clear()
 	_curve_trial_samples.clear()
@@ -245,6 +270,13 @@ func _start_round() -> void:
 		return
 	_clear_round()
 	Global.current_scenario = Global.calibrations["aim_test"].duplicate(true)
+	var speed := _speeds[_index]
+	var cue := "Your saved speed"
+	if not is_equal_approx(speed, _baseline):
+		cue = "↑ Faster than saved" if speed > _baseline else "↓ Slower than saved"
+	_round_cue.text = "%s   ·   %.1f°/s" % [cue, speed]
+	_round_cue.modulate.a = 1.0
+	_round_cue.show()
 	_scenario = AIM_SCENE.instantiate()
 	# This flow supplies its own instructions, timer, and results.
 	var old_hud := _scenario.get_node("CalibrationHUD")
@@ -265,6 +297,8 @@ func _start_round() -> void:
 	_player = _scenario.get_player()
 	_player.controller_only = true
 	_player.controller_device = _device
+	_player.preview_rates = _baseline_rates
+	_player.preview_curve = _trial_curve
 	_player.controller_sensitivity_override = _speeds[_index]
 	_player.start_curve_recording()
 	_player.shooted.connect(_on_shot)
@@ -282,7 +316,10 @@ func _start_round() -> void:
 	_update_hud()
 
 func _covered_areas() -> Array[Rect2]:
-	return [_hud_panel.get_global_rect().grow(16)]
+	var areas: Array[Rect2] = [_hud_panel.get_global_rect().grow(16)]
+	if _round_cue.visible:
+		areas.append(_round_cue.get_global_rect().grow(16))
+	return areas
 
 func _process(delta: float) -> void:
 	if _phase != Phase.RUNNING or not _round_active:
@@ -294,6 +331,8 @@ func _process(delta: float) -> void:
 
 func _update_hud() -> void:
 	var speed := _speeds[_index]
+	_round_cue.modulate.a = 1.0 - clampf((_elapsed - CUE_HOLD) / CUE_FADE, 0.0, 1.0)
+	_round_cue.visible = _elapsed < CUE_HOLD + CUE_FADE
 	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
 	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nEsc / Back to pause" % [
 		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining]
@@ -364,6 +403,7 @@ func _show_results(save_error: String = "") -> void:
 	if not _recommendation.is_empty():
 		_button(actions, "Keep current", _back)
 	_button(actions, "Adjust or retry", _show_setup)
+	_button(actions, "Export results", _export_results)
 
 func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE) -> void:
 	for value: String in values:
@@ -375,35 +415,71 @@ func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE
 
 func _result_explanation() -> String:
 	var saved_round: Dictionary = {}
-	var finished := 0
+	var alternative: Dictionary = {}
 	for entry in _search_results:
 		if is_equal_approx(entry.speed, _baseline):
 			saved_round = entry
-		if entry.valid:
-			finished += 1
+		elif entry.valid and (alternative.is_empty() or Benchmark.adjusted_seconds(entry) < Benchmark.adjusted_seconds(alternative)):
+			alternative = entry
 	if not saved_round.get("valid", false):
-		return "Time ran out at your saved speed. We need a finished round at that speed to compare the others."
-	if finished == 1:
-		return "You finished all %d targets at your saved speed. The other speeds ran out of time." % Benchmark.TARGET_COUNT
+		return "Time ran out at your saved speed after %d of %d targets. A finished round gives the other speeds a time to beat." % [saved_round.get("hits", 0), Benchmark.TARGET_COUNT]
+	if alternative.is_empty():
+		return "You hit all %d targets in %.2f s at your saved speed. The other rounds ran out of time." % [saved_round.hits, saved_round.seconds]
+	var trial := alternative if _recommendation.is_empty() else _recommendation
+	var difference_hundredths := roundi(float(trial.seconds) * 100) - roundi(float(saved_round.seconds) * 100)
+	var pace := "took the same time"
+	if difference_hundredths != 0:
+		pace = "finished %.2f s %s" % [absf(difference_hundredths / 100.0), "sooner" if difference_hundredths < 0 else "later"]
+	var sentence := "At %.1f°/s you %s with %s, compared with %s at your saved speed." % [
+		trial.speed, pace, _miss_text(trial), _miss_text(saved_round)]
 	if _recommendation.is_empty():
-		return "The other speeds either took too long or cost too many missed shots to recommend a change."
-	return "Missed shots add a time penalty. With misses counted, this speed scored %.2f s versus %.2f s at your saved speed. Lower is better." % [Benchmark.adjusted_seconds(_recommendation), Benchmark.adjusted_seconds(saved_round)]
+		if int(trial.shots) > int(saved_round.shots) + Benchmark.MAX_EXTRA_SHOTS:
+			return sentence + " That's more than one extra miss, so keep your saved speed."
+		return sentence + " A new speed needs to beat your saved score by at least %d%% after the miss penalty." % roundi(Benchmark.MIN_IMPROVEMENT * 100)
+	if difference_hundredths > 0:
+		return sentence + " Fewer misses gave you the better score."
+	return sentence
+
+func _miss_text(entry: Dictionary) -> String:
+	var misses := int(entry.shots) - int(entry.hits)
+	if misses == 0:
+		return "no misses"
+	return "%d %s" % [misses, "miss" if misses == 1 else "misses"]
+
+func _comparison_profile() -> Dictionary:
+	var speed := float(_recommendation.get("speed", _baseline))
+	return {
+		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
+		"controller_name": _device_name, "controller_guid": _device_guid,
+		"aim_stick": "left",
+		"original_speed": _baseline, "recommended_speed": speed,
+		"original_vertical_speed": _baseline_rates.y,
+		"recommended_vertical_speed": Benchmark.scale_rates(_baseline_rates, speed).y,
+		"response_curve": _trial_curve,
+		"search": _search_results.duplicate(true), "validation": [],
+		"seed": _session_seed, "validated": false, "method": "quick_comparison",
+	}
+
+func _export_results() -> void:
+	var profile := _comparison_profile()
+	var rates := Vector2(profile.recommended_speed, profile.recommended_vertical_speed)
+	var source := "comparison_baseline" if _recommendation.is_empty() else "comparison_recommendation"
+	var record := SensitivityExport.report(rates, _trial_curve, source, profile, _curve_trial_samples)
+	_show_results(SensitivityExport.export_and_reveal(record))
+
+func _export_saved_comparison(profile: Dictionary) -> void:
+	var traces: Array = []
+	if profile.seed == _session_seed and profile.search == _search_results:
+		traces = _curve_trial_samples
+	var record := SensitivityExport.report(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), "saved", profile, traces)
+	_show_setup(SensitivityExport.export_and_reveal(record))
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or _recommendation.is_empty():
 		return
-	var speed := float(_recommendation.speed)
-	var err := SaveManager.save_controller_sensitivity(speed, {
-		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
-		"controller_name": _device_name, "controller_guid": _device_guid,
-		"aim_stick": "left",
-		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
-		"original_vertical_speed": SaveManager.get_controller_rates().y,
-		"recommended_vertical_speed": Benchmark.scale_rates(SaveManager.get_controller_rates(), speed).y,
-		"response_curve": SaveManager.get_controller_curve(),
-		"search": _search_results.duplicate(true), "validation": [],
-		"seed": _session_seed, "validated": false, "method": "quick_comparison",
-	})
+	var profile := _comparison_profile()
+	var speed := float(profile.recommended_speed)
+	var err := SaveManager.save_controller_look(Vector2(speed, profile.recommended_vertical_speed), _trial_curve, profile)
 	if err != OK:
 		_show_results("Could not save the recommendation (%s). You can retry Apply." % error_string(err))
 		return
@@ -458,6 +534,7 @@ func _interrupt(message: String) -> void:
 
 func _clear_round() -> void:
 	_round_active = false
+	_round_cue.hide()
 
 	if is_instance_valid(_player) and _player.curve_recording_enabled:
 		_player.stop_curve_recording()

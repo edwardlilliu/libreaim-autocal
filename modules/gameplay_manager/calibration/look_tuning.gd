@@ -1,6 +1,7 @@
 extends Node3D
 ## Unscored range. Edits preview on this player until a successful save.
 const DPAD_SPEED_STEP := 15.0
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
 
 @onready var look = %ControllerLook
 @onready var plot = %ResponsePlot
@@ -10,6 +11,7 @@ var _previous_scenario: Dictionary
 var _starting_rates: Vector2
 var _starting_curve: String
 var _return_focus: Control
+var _comparing_saved := false
 
 func _ready() -> void:
 	_previous_scenario = Global.current_scenario
@@ -23,6 +25,8 @@ func _ready() -> void:
 	look.changed.connect(_preview)
 	_preview(look.rates(), look.curve())
 	%Save.pressed.connect(_save)
+	%ExportLook.pressed.connect(_export_look)
+	%ExportSaved.pressed.connect(_export_look)
 	%Discard.pressed.connect(_request_exit)
 	%KeepTuning.pressed.connect(_resume_tuning)
 	%Finish.pressed.connect(_back)
@@ -35,6 +39,7 @@ func _exit_tree() -> void:
 	Global.current_scenario = _previous_scenario
 
 func _select_device() -> void:
+	_compare_saved(false)
 	var devices := Input.get_connected_joypads()
 	player.controller_device = devices[0] if not devices.is_empty() else -1
 	_update_device_label()
@@ -50,12 +55,30 @@ func _on_device_changed(_device: int, _connected: bool) -> void:
 		_select_device()
 
 func _preview(rates: Vector2, curve: String) -> void:
-	player.preview_rates = rates
-	player.preview_curve = curve
-	%Hint.text = "Move the left stick. At 50%% travel, you get %d%% of full turn speed." % (50 if curve == SaveManager.Sensitivity.LINEAR else 25)
 	var changed := _has_edits()
+	_comparing_saved = _comparing_saved and changed
+	player.preview_rates = SaveManager.get_controller_rates() if _comparing_saved else rates
+	player.preview_curve = _starting_curve if _comparing_saved else curve
+	%Hint.text = "Move the left stick. At 50%% travel, you get %d%% of full turn speed." % (50 if player.preview_curve == SaveManager.Sensitivity.LINEAR else 25)
+	%CompareBar.visible = changed and not %Confirmation.visible
+	var active := player.preview_rates
+	%ActiveLook.text = "%s   ·   %.1f°/s left/right   ·   %.1f°/s up/down   ·   %s" % [
+		"Saved" if _comparing_saved else "Preview", active.x, active.y, player.preview_curve.capitalize()]
+	%CompareHelp.text = "Release X / □ to return to your preview" if _comparing_saved else "Hold X / □ to feel your saved settings"
+	%Save.disabled = _comparing_saved
+	%ExportLook.disabled = _comparing_saved
+	%ExportLook.text = "Export preview (Y)" if changed else "Export saved (Y)"
 	%Save.text = "Save (A / ×)" if changed else "Done (A / ×)"
 	%Discard.text = "Discard… (B / ○)" if changed else "Back (B / ○)"
+
+func _compare_saved(held: bool) -> void:
+	if held != _comparing_saved:
+		_comparing_saved = held
+		_preview(look.rates(), look.curve())
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _comparing_saved:
+		_compare_saved(false)
 
 func _process(_delta: float) -> void:
 	if %Confirmation.visible:
@@ -83,10 +106,15 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		_request_exit()
 		return
+	if event is InputEventJoypadButton and event.button_index == JOY_BUTTON_X:
+		if event.device == player.controller_device:
+			_compare_saved(event.pressed)
+		get_viewport().set_input_as_handled()
+		return
 	if not event is InputEventJoypadButton or not event.pressed:
 		return
 	if event.device != player.controller_device:
-		if not Input.get_connected_joypads().has(event.device):
+		if _comparing_saved or not Input.get_connected_joypads().has(event.device):
 			return
 		player.controller_device = event.device
 		_update_device_label()
@@ -108,6 +136,8 @@ func _input(event: InputEvent) -> void:
 				slider.value += DPAD_SPEED_STEP if event.button_index == JOY_BUTTON_DPAD_RIGHT else -DPAD_SPEED_STEP
 		JOY_BUTTON_A:
 			_save()
+		JOY_BUTTON_Y:
+			_export_look()
 		JOY_BUTTON_B, JOY_BUTTON_BACK:
 			_request_exit()
 		_:
@@ -118,6 +148,8 @@ func _has_edits() -> bool:
 	return look.rates() != _starting_rates or look.curve() != _starting_curve
 
 func _save() -> void:
+	if _comparing_saved:
+		return
 	if not _has_edits():
 		_back()
 		return
@@ -133,7 +165,23 @@ func _request_exit() -> void:
 	else:
 		_back()
 
+func _export_look() -> void:
+	if _comparing_saved:
+		return
+	var saved: bool = %Confirmation.visible or not _has_edits()
+	# A slider displays tenths. Preserve the original precision of a saved comparison.
+	var rates: Vector2 = SaveManager.get_controller_rates() if saved else look.rates()
+	var curve: String = SaveManager.get_controller_curve() if saved else look.curve()
+	var report := SensitivityExport.report(rates, curve, "saved" if saved else "preview")
+	var message := SensitivityExport.export_and_reveal(report)
+	if %Confirmation.visible:
+		%ConfirmationMessage.text = message
+	else:
+		%Device.text = message
+
 func _show_confirmation(saved: bool) -> void:
+	_compare_saved(false)
+	%CompareBar.hide()
 	_return_focus = get_viewport().gui_get_focus_owner()
 	var rates: Vector2 = look.rates()
 	%SummaryYaw.text = "%.1f°/s" % rates.x
@@ -142,6 +190,7 @@ func _show_confirmation(saved: bool) -> void:
 	%ConfirmationTitle.text = "Sensitivity saved" if saved else "Discard your changes?"
 	%ConfirmationMessage.text = "Play now uses these settings." if saved else "These edits are still in preview."
 	%KeepTuning.visible = not saved
+	%ExportSaved.visible = saved
 	%Finish.text = "Done" if saved else "Discard changes"
 	practice_range.process_mode = Node.PROCESS_MODE_DISABLED
 	$HUD/Panel.hide()
@@ -154,6 +203,7 @@ func _show_confirmation(saved: bool) -> void:
 
 func _resume_tuning() -> void:
 	%Confirmation.hide()
+	_preview(look.rates(), look.curve())
 	practice_range.process_mode = Node.PROCESS_MODE_INHERIT
 	$HUD/Panel.show()
 	$HUD/Crosshair.show()
@@ -183,7 +233,9 @@ func _confirmation_input(event: InputEvent) -> void:
 		return
 	match event.button_index:
 		JOY_BUTTON_A:
-			if saved or %Finish.has_focus():
+			if saved and %ExportSaved.has_focus():
+				_export_look()
+			elif saved or %Finish.has_focus():
 				_back()
 			else:
 				_resume_tuning()
@@ -192,12 +244,17 @@ func _confirmation_input(event: InputEvent) -> void:
 				_back()
 			else:
 				_resume_tuning()
+		JOY_BUTTON_Y:
+			if saved:
+				_export_look()
 		JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT:
-			if not saved:
-				if event.button_index == JOY_BUTTON_DPAD_LEFT:
-					%KeepTuning.grab_focus()
+			if event.button_index == JOY_BUTTON_DPAD_LEFT:
+				if saved:
+					%ExportSaved.grab_focus()
 				else:
-					%Finish.grab_focus()
+					%KeepTuning.grab_focus()
+			else:
+				%Finish.grab_focus()
 
 func _back() -> void:
 	get_tree().change_scene_to_file(Global.MAIN_MENU_PATH)

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Run against a disposable user-data directory; never a player's normal saves.
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
 var Flow: Script
 
 var failures: int = 0
@@ -26,6 +27,14 @@ func settle() -> void:
 func measurement(speed: float, seconds: float, shots: int = 3, hits: int = 3) -> Dictionary:
 	var times: Array[float] = []
 	return Benchmark.result(speed, seconds, shots, hits, times)
+
+func read_export(message: String) -> Dictionary:
+	var path := message.get_slice(" to ", 1)
+	var json_path := path.path_join("sensitivity.json")
+	check(FileAccess.file_exists(json_path), "the export receipt points to a saved report")
+	if not FileAccess.file_exists(json_path):
+		return {}
+	return JSON.parse_string(FileAccess.get_file_as_string(json_path))
 
 func set_axis(device: int, axis: JoyAxis, strength: float) -> void:
 	var motion := InputEventJoypadMotion.new()
@@ -116,6 +125,14 @@ func run() -> void:
 			check(flow._phase == Flow.Phase.RUNNING, "resume restores round")
 		var total := Benchmark.TARGET_COUNT
 		var speed: float = flow._speeds[flow._index]
+		check(flow._round_cue.visible and ("%.1f°/s" % speed) in flow._round_cue.text, "each round announces its speed near the crosshair")
+		check(flow._covered_areas().size() == 2, "targets avoid the visible speed cue")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE * 0.5
+		flow._update_hud()
+		check(is_equal_approx(flow._round_cue.modulate.a, 0.5), "round cue fades with active round time")
+		flow._elapsed = flow.CUE_HOLD + flow.CUE_FADE
+		flow._update_hud()
+		check(not flow._round_cue.visible and flow._covered_areas().size() == 1, "cue clears without delaying the round")
 		check(flow._speed_label(speed) in flow._hud_text.text and ("%.1f°/s" % speed) in flow._hud_text.text, "HUD identifies this round's speed and its relation to the saved speed")
 		var duration := 5.0 if is_equal_approx(speed, 120.0) else (7.0 if is_equal_approx(speed, 80.0) else 6.0)
 		for hit in range(total):
@@ -128,13 +145,31 @@ func run() -> void:
 	check(rounds == 3 and flow._phase == Flow.Phase.RESULTS, "reaches results in three automatic rounds")
 	check(flow._search_results.size() == 3 and rounds * Benchmark.TARGET_COUNT == 9, "at most nine targets in total")
 	check(flow._recommendation.speed == 120, "quick comparison selects winning candidate")
-	check("5.00 s versus 6.00 s" in flow._result_explanation(), "results compare the winning time score to the player's saved round")
+	check("1.00 s sooner with no misses" in flow._result_explanation(), "results describe the measured time gain")
+	var export_button: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export results").front()
+	export_button.pressed.emit()
+	var receipt: Label = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported ")).front()
+	var exported := read_export(receipt.text)
+	check(exported.settings_source == "comparison_recommendation" and exported.settings.yaw_deg_per_s == 120.0 and saves.get_controller_sensitivity() == 100.0, "exporting a winner keeps the running baseline unchanged")
+	check(exported.comparison.rounds.size() == 3 and exported.comparison.frame_samples_by_speed.size() == 3 and not exported.comparison.frame_samples_by_speed[0].samples.is_empty(), "the completed comparison exports measured rounds and per-frame stick evidence")
+	for row: Dictionary in exported.comparison.rounds:
+		check(is_equal_approx(row.adjusted_seconds, row.elapsed_seconds / row.accuracy) and row.target_seconds.size() == 3, "serialized round scores agree with the game")
 	var apply_button: Button = flow._body.find_children("*", "Button", true, false)[0]
 	check(apply_button.text == "Apply recommendation", "results show the Apply action")
 	apply_button.pressed.emit()
 	check(saves.settings.get_data("controls", "controller_sensitivity") == 120.0, "apply persists winner")
 	check("100.0°/s → 120.0°/s" in flow._status.text, "confirmation shows old and new speeds even without hardware")
 	var profile: Dictionary = saves.settings.get_data("controls", "sensitivity_profile")
+	var saved_export: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export saved comparison").front()
+	saved_export.pressed.emit()
+	var applied := read_export(flow._status.text)
+	check(applied.settings_source == "saved" and applied.comparison.rounds == exported.comparison.rounds and applied.comparison.frame_samples_by_speed == exported.comparison.frame_samples_by_speed, "Apply preserves frame samples for immediate export too")
+	var reopened = load("res://tests/simulated_sensitivity_calibration.gd").new()
+	root.add_child(reopened)
+	reopened._export_saved_comparison(profile)
+	var historic := read_export(reopened._status.text)
+	check(historic.comparison.rounds == applied.comparison.rounds and not historic.comparison.has("frame_samples_by_speed"), "reopened comparison exports saved scores without claiming it has frame samples")
+	reopened.queue_free()
 	check(profile.method == "quick_comparison" and not profile.validated and profile.search.size() == 3, "profile identifies quick-test evidence")
 	var original_path: String = saves.settings._path
 	saves.settings._path = "user://missing-save-directory/settings.cfg"
@@ -161,6 +196,10 @@ func run() -> void:
 		flow._process(10.0)
 		await settle()
 	check(flow._phase == Flow.Phase.RESULTS and flow._recommendation.is_empty(), "zero hits reaches results within 30 seconds")
+	flow._export_results()
+	receipt = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported ")).front()
+	var timed_out := read_export(receipt.text)
+	check(timed_out.settings_source == "comparison_baseline" and timed_out.comparison.rounds.all(func(r): return r.adjusted_seconds == null and r.accuracy == 0 and not r.completed), "timeout export preserves zero hits without manufacturing a score")
 	check("Time ran out at your saved speed" in flow._result_explanation(), "unfinished baseline explains why the game cannot suggest a speed")
 	for entry in flow._search_results:
 		check(entry.seconds == 10.0 and not entry.valid, "a timed-out speed is recorded and excluded")
@@ -169,7 +208,8 @@ func run() -> void:
 	flow._search_results.assign([measurement(before, 5.5, 4), measurement(90, 6.0, 3)])
 	flow._recommendation = Benchmark.choose(flow._search_results, before)
 	flow._show_results()
-	check("6.00 s versus 7.33 s" in flow._result_explanation(), "a slower clean round explains its advantage over a faster round with a miss")
+	check("0.50 s later with no misses, compared with 1 miss" in flow._result_explanation(), "results explain why a slower clean round won")
+	check("Fewer misses gave you the better score." in flow._result_explanation(), "slower winners explain the tradeoff in plain language")
 	var table: GridContainer = flow._body.find_children("*", "GridContainer", true, false).front()
 	check(table.get_child(5).text == "5.50 s" and table.get_child(6).text == "1" and table.get_child(7).text == "7.33 s", "results distinguish elapsed time, misses and penalized time")
 	flow._clear_round()
@@ -206,12 +246,15 @@ func run() -> void:
 
 func pad_button(device: int, button: JoyButton) -> void:
 	for down in [true, false]:
-		var event := InputEventJoypadButton.new()
-		event.device = device
-		event.button_index = button
-		event.pressed = down
-		Input.parse_input_event(event)
-		Input.flush_buffered_events()
+		set_button(device, button, down)
+
+func set_button(device: int, button: JoyButton, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = button
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 func press_escape() -> void:
 	for down in [true, false]:
@@ -259,6 +302,20 @@ func verify_live_tuning(saves, global) -> void:
 	check(look.curve() == "precision", "D-pad selects Precision while previewing")
 	var precision_turn := quarter_second_turn(live.player, 0, 0.6)
 	check(is_equal_approx(precision_turn, 11.25), "Precision quarters speed at half effective tilt")
+	var same_player = live.player
+	set_button(0, JOY_BUTTON_X, true)
+	check(live.player == same_player and live.player.preview_rates == old_rates and live.player.preview_curve == "linear", "holding X restores both saved axes and curve on the same player")
+	check(is_equal_approx(quarter_second_turn(live.player, 0, 0.6), old_rates.x / 8.0), "saved settings actually change the measured camera turn while held")
+	pad_button(0, JOY_BUTTON_A)
+	check(not live.get_node("%Confirmation").visible and saves.get_controller_rates() == old_rates, "holding a reference cannot accidentally save")
+	set_button(1, JOY_BUTTON_X, false)
+	check(live.player.preview_curve == "linear", "another pad cannot end the comparison")
+	set_button(0, JOY_BUTTON_X, false)
+	check(live.player.preview_rates == Vector2(180, 90) and is_equal_approx(quarter_second_turn(live.player, 0, 0.6), precision_turn), "release restores the draft camera response")
+	set_button(0, JOY_BUTTON_X, true)
+	live._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(live.player.preview_curve == "precision", "losing focus releases the comparison")
+	set_button(0, JOY_BUTTON_X, false)
 	set_axis(0, JOY_AXIS_LEFT_X, 0.6)
 	live._process(0.0)
 	check("50%" in live.get_node("%Reading").text and "25%" in live.get_node("%Reading").text, "live graph readout matches actual camera response")
@@ -323,6 +380,14 @@ func verify_live_tuning(saves, global) -> void:
 	check(live.get_node("%ConfirmationTitle").text == "Sensitivity saved", "saving shows a receipt after the write")
 	check(live.get_node("%SummaryYaw").text == "120.0°/s" and live.get_node("%SummaryPitch").text == "60.0°/s" and live.get_node("%SummaryCurve").text == "Precision", "receipt lists settings saved for Play")
 	check(live.get_node("%Finish").has_focus() and not live.get_node("%KeepTuning").visible, "receipt has one focused Done action")
+	pad_button(0, JOY_BUTTON_Y)
+	var receipt: String = live.get_node("%ConfirmationMessage").text
+	var manual := read_export(receipt)
+	check(manual.settings.radial_exponent == 2 and manual.settings.pitch_deg_per_s == 60 and manual.settings.half_turn_seconds == 1.5 and not manual.has("comparison"), "saved tuning exports both axes and its true radial exponent without trial results")
+	var xml_path := receipt.get_slice(" to ", 1).path_join("LibreAim-Left-Stick.xml")
+	var xml := XMLParser.new()
+	check(xml.open(xml_path) == OK and "<LSOutputCurveMode>quadratic</LSOutputCurveMode>" in FileAccess.get_file_as_string(xml_path), "Precision emits a parseable DS4Windows curve profile")
+	check(SensitivityExport.write_bundle(manual, xml_path).error != OK, "a blocked export destination reports failure")
 	pad_button(0, JOY_BUTTON_A)
 	await settle()
 	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "save is available immediately with zero hits")
@@ -332,6 +397,9 @@ func verify_live_tuning(saves, global) -> void:
 	await settle()
 	live = current_scene
 	live.look.yaw_slider.value = 135
+	live.get_node("%ExportLook").pressed.emit()
+	var preview := read_export(live.get_node("%Device").text)
+	check(preview.settings_source == "preview" and preview.settings.yaw_deg_per_s == 135 and saves.get_controller_rates().x == 120, "exporting the preview leaves saved settings intact")
 	live.look.yaw_slider.value = 120
 	press_escape()
 	await settle()
