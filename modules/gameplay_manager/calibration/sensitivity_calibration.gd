@@ -27,6 +27,9 @@ var _round_active: bool = false
 var _elapsed: float = 0.0
 var _shots: int = 0
 var _hits: int = 0
+## Hits on the small critical area / the larger general area this round
+var _critical_hits: int = 0
+var _general_hits: int = 0
 var _last_hit_time: float = 0.0
 var _times: Array[float] = []
 var _scenario: Node3D
@@ -280,10 +283,13 @@ func _start_round() -> void:
 		_player.start_curve_recording()
 	_player.shooted.connect(_on_shot)
 	_scenario.target_hitted.connect(_on_hit)
+	_scenario.target_zone_hitted.connect(_on_zone_hit)
 	_elapsed = 0
 	_last_hit_time = 0
 	_shots = 0
 	_hits = 0
+	_critical_hits = 0
+	_general_hits = 0
 	_times.clear()
 	_phase = Phase.RUNNING
 	_round_active = true
@@ -306,7 +312,7 @@ func _process(delta: float) -> void:
 func _update_hud() -> void:
 	var total := 3 if _practice else Benchmark.TARGET_COUNT
 	var stage := maxi(0, _spawner._stage_index) + 1 if is_instance_valid(_spawner) else 1
-	_hud_text.text = "%s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", stage, _hits, total, _elapsed]
+	_hud_text.text = "%s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nCritical %d   •   General %d\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", stage, _hits, total, _elapsed, _critical_hits, _general_hits]
 
 func _on_stage_started(_stage_index: int, _stage: Resource) -> void:
 	_update_hud()
@@ -320,6 +326,13 @@ func _on_hit() -> void:
 		_hits += 1
 		_times.append(_elapsed - _last_hit_time)
 		_last_hit_time = _elapsed
+
+func _on_zone_hit(zone: StringName) -> void:
+	if _round_active and _phase == Phase.RUNNING:
+		if zone == &"critical":
+			_critical_hits += 1
+		elif zone == &"general":
+			_general_hits += 1
 
 func _on_finished() -> void:
 	if not _round_active:
@@ -343,6 +356,10 @@ func _finish_round() -> void:
 		})
 
 	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times, _device_name, _device_guid)
+	# Kept with each round (and in the saved profile) so later tuning can look
+	# at hit quality, not only time and accuracy
+	result["critical_hits"] = _critical_hits
+	result["general_hits"] = _general_hits
 	_clear_round()
 
 	if _practice:
@@ -395,9 +412,7 @@ func _show_results() -> void:
 	_label("Current: %.1f°/s%s" % [_baseline, "   →   Recommended: %.1f°/s" % float(_recommendation.speed) if _validated else "   •   Keep your current setting"], 28, ACCENT)
 	var results := _validation_results if _validation else _search_results
 	_label("VALIDATION RESULTS" if _validation else "BENCHMARK RESULTS", 18, ACCENT)
-	for entry in results:
-		var label := "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial"
-		_label("%s  %.1f°/s     %.2f seconds     %.1f%% accuracy     %d shots" % [label, float(entry.speed), float(entry.seconds), float(entry.accuracy) * 100.0, int(entry.shots)], 22)
+	_results_table(results)
 	_label("A recommendation needs at least 5% faster completion with accuracy no more than 2 percentage points lower, including on fresh validation targets.", 20)
 	var actions := _buttons()
 	if _validated:
@@ -407,6 +422,41 @@ func _show_results() -> void:
 	if _validated:
 		_button(actions, "Keep current", _back)
 	_button(actions, "Try again", _show_setup)
+
+## One row per measured round, with critical and general hits as separate scores
+func _results_table(results: Array[Dictionary]) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 28)
+	grid.add_theme_constant_override("v_separation", 8)
+	_body.add_child(grid)
+	var headers := ["", "SPEED", "TIME", "ACCURACY", "SHOTS", "CRITICAL", "GENERAL"]
+	for header in headers:
+		_cell(grid, header, 16, ACCENT)
+	var critical_total := 0
+	var general_total := 0
+	for entry in results:
+		var critical := int(entry.get("critical_hits", 0))
+		var general := int(entry.get("general_hits", 0))
+		critical_total += critical
+		general_total += general
+		_cell(grid, "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial")
+		_cell(grid, "%.1f°/s" % float(entry.speed))
+		_cell(grid, "%.2f s" % float(entry.seconds))
+		_cell(grid, "%.1f%%" % (float(entry.accuracy) * 100.0))
+		_cell(grid, str(int(entry.shots)))
+		_cell(grid, str(critical), 22, Color("ffb546"))
+		_cell(grid, str(general))
+	var total := critical_total + general_total
+	if total > 0:
+		_label("All rounds: %d critical hits (%d%%)   •   %d general hits" % [critical_total, roundi(100.0 * critical_total / total), general_total], 20)
+
+func _cell(grid: GridContainer, text: String, size: int = 22, color: Color = Color.WHITE) -> void:
+	var cell := Label.new()
+	cell.text = text
+	cell.add_theme_font_size_override("font_size", size)
+	cell.add_theme_color_override("font_color", color)
+	grid.add_child(cell)
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or not _validated or _recommendation.is_empty():

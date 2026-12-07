@@ -107,6 +107,7 @@ func _spawn_target() -> void:
 	target.init(size, behavior.duplicate(), health, shape)
 	target.destroyed.connect(_on_target_destroyed)
 	target.hitted.connect(_on_target_hitted)
+	target.zone_hitted.connect(_on_target_zone_hitted)
 	target.position = _get_valid_target_spawn_position()
 	add_child(target)
 	_current_target = target

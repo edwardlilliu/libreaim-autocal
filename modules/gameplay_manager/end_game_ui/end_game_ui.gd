@@ -20,6 +20,17 @@ func set_score(score: int, high_score: int, accuracy: int) -> void:
 	%Accuracy.get_node("Value").text = str(accuracy) + "%"
 	%ProgressChart.initialize()
 
+## Shows the critical and general hits as two separate scores. Rounds whose
+## targets have no separate areas (e.g. the tracking pillar) leave them hidden.
+func set_hit_zones(critical_hits: int, general_hits: int) -> void:
+	var total := critical_hits + general_hits
+	%CriticalHits.visible = total > 0
+	%GeneralHits.visible = total > 0
+	if total == 0:
+		return
+	%CriticalHits.get_node("Value").text = "%d  (%d%%)" % [critical_hits, roundi(100.0 * critical_hits / total)]
+	%GeneralHits.get_node("Value").text = "%d  (%d%%)" % [general_hits, roundi(100.0 * general_hits / total)]
+
 func _on_main_menu_pressed() -> void:
 	get_tree().paused = false
 	get_tree().change_scene_to_file(Global.MAIN_MENU_PATH)

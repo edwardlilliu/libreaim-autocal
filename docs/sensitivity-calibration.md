@@ -17,7 +17,7 @@ Up to 60 targets are required: 3 search blocks and 2 validation blocks, each wit
 
 - Only the selected controller supplies aim and shots during calibration. Mouse/keyboard aiming is ignored. These trials use the saved [deadzone calibration](deadzone-calibration.md) for that controller, as normal Play does, so stick drift doesn't skew the measurement; a controller without one keeps the default look deadzone.
 - The shoot action uses the project's mapping (right shoulder by default). Esc or controller Back/Select pauses. Losing window focus also pauses.
-- Each measured timer starts when Begin is pressed, including acquisition of the first target. Paused time is excluded. Hits, shots, accuracy, total elapsed time, and acquisition intervals are recorded.
+- Each measured timer starts when Begin is pressed, including acquisition of the first target. Paused time is excluded. Hits, shots, accuracy, total elapsed time, and acquisition intervals are recorded, along with how many hits landed on the targets' critical and general areas (see [hit areas](hit-zones.md)). The critical/general counts are shown and saved but don't change which speed is recommended.
 - Every block has a 75-second limit. A timeout or selected-controller disconnect invalidates the current run. Restart through setup rather than resuming partial measurements after reconnection.
 - Candidate settings exist only on the temporary player instance. Ordinary Play reads the saved independent `controls/controller_sensitivity` value.
 - Applying stores `controls/sensitivity_profile` with the baseline, chosen speed, controller metadata, seed, version, timestamp, search measurements, and validation measurements. This is one active controller setting, not a device-specific profile library.
@@ -37,6 +37,7 @@ On Windows, from the repository directory:
 ```powershell
 .\tests\run-sensitivity-tests.ps1 -Godot 'C:\path\to\Godot_console.exe'
 .\tests\run-controller-aim-tests.ps1 -Godot 'C:\path\to\Godot_console.exe'
+.\tests\run-hit-zone-tests.ps1 -Godot 'C:\path\to\Godot_console.exe'
 ```
 
 The runners import the project and use disposable save directories under `.godot`, never the player's normal save data. The sensitivity suite covers candidate selection, incomplete/invalid measurements, full stage progression, temporary overrides, validation, saving/reloading, manual entry, pause, cancellation, disconnect, timeout, controller-only input, menu routing, and existing gameplay sensitivity updates. The aiming suite additionally checks shared speed defaults, crosshair alignment at different window sizes and real physics ray hits and misses against visible targets. These checks do not replace a physical-controller usability test.

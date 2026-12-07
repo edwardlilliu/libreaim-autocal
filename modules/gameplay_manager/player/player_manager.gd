@@ -278,9 +278,23 @@ func _shoot(damage: float) -> void:
 			_create_bullet_hole(target)
 			if target is Area3D:
 				if target.is_in_group("Target"):
-					target.hit(damage)
+					_get_hitbox_shot(target).hit(damage)
 					return
 	missed.emit()
+
+## The hitbox a shot counts for. If the hitbox the ray reached has a smaller
+## one inside it (inner_hitbox, e.g. a critical area), look past the outer one
+## along the same line: when the shot passes through the inner one too, it
+## counts for the inner one.
+func _get_hitbox_shot(hitbox: Area3D) -> Area3D:
+	var inner = hitbox.get("inner_hitbox")
+	if inner == null:
+		return hitbox
+	_raycast.add_exception(hitbox)
+	_raycast.force_raycast_update()
+	var passes_through_inner: bool = _raycast.get_collider() == inner
+	_raycast.remove_exception(hitbox)
+	return inner if passes_through_inner else hitbox
 
 func _create_bullet_hole(target: Node3D) -> void:
 	var bullet_hole_instance = bullet_hole_scene.instantiate()

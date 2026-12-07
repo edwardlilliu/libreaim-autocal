@@ -8,6 +8,8 @@ Open `project.godot` in Godot 4.7 and run the project. Choose **Auto Calibrate �
 
 See [the calibration guide](docs/sensitivity-calibration.md) for the selection rules, limitations, and test instructions.
 
+Targets are two spheres, a small **critical** sphere inside a larger **general** sphere; both count as hits, and the end screen and sensitivity results show them as separate scores. See [hit areas](docs/hit-zones.md).
+
 ## Controller deadzone calibration
 
 Choose **Auto Calibrate → Controller Deadzones → Calibrate** to measure drift and range on both sticks and calibrate both triggers, with a live view of each. Run it before the sensitivity calibration: the saved profile is used for aiming and movement in Play and in the sensitivity trials. See [the deadzone guide](docs/deadzone-calibration.md).

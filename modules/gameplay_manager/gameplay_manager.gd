@@ -11,6 +11,9 @@ var _targets_destroyed: int = 0
 var _hitted_shots: int = 0
 ## Number of shots missed by the player
 var _missed_shots: int = 0
+## Hits on the small critical area / the larger general area of the targets
+var _critical_hits: int = 0
+var _general_hits: int = 0
 
 var _score_per_hit: int = 1
 var _accuracy_multiplier: bool = false
@@ -30,6 +33,7 @@ func _ready() -> void:
 	_load_scenario()
 	_scenario.target_destroyed.connect(_on_target_destroyed)
 	_scenario.target_hitted.connect(_on_target_hitted)
+	_scenario.target_zone_hitted.connect(_on_target_zone_hitted)
 	_scenario.finished.connect(_on_scenario_finished)
 	_scenario.get_player().connect("missed", Callable(self, "_on_target_missed"))
 	_gameplay_ui.initialize(_timer, _scenario.get_player())
@@ -53,6 +57,7 @@ func _on_timer_timeout() -> void:
 	_scenario.get_player().queue_free()
 	$PauseUI.queue_free()
 	$EndGameUI.set_score(_get_score(), high_score, _get_accuracy())
+	$EndGameUI.set_hit_zones(_critical_hits, _general_hits)
 	_gameplay_ui.visible = false
 	$EndGameUI.visible = true
 
@@ -72,6 +77,12 @@ func _on_target_missed() -> void:
 func _on_target_hitted() -> void:
 	_hitted_shots += 1
 	_gameplay_ui.update_score(_get_score(), _get_accuracy())
+
+func _on_target_zone_hitted(zone: StringName) -> void:
+	if zone == &"critical":
+		_critical_hits += 1
+	elif zone == &"general":
+		_general_hits += 1
 
 func _play_destroyed_sound() -> void:
 	var destroyed_sound: AudioStreamPlayer = $DestroySound

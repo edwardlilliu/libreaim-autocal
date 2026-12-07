@@ -61,6 +61,7 @@ mesh = SubResource("ArrayMesh_ra782")
 
 [node name="Body" type="Area3D" parent="Hitboxes" unique_id=11343873]
 script = ExtResource("3_26vff")
+zone = &"general"
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Hitboxes/Body" unique_id=1473248332]
 shape = SubResource("CapsuleShape3D_26vff")
@@ -68,6 +69,7 @@ shape = SubResource("CapsuleShape3D_26vff")
 [node name="Head" type="Area3D" parent="Hitboxes" unique_id=214344585]
 script = ExtResource("3_26vff")
 damage_multiplier = 4.0
+zone = &"critical"
 
 [node name="Head" type="CollisionShape3D" parent="Hitboxes/Head" unique_id=1729831191]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.829209, 0.057628095)

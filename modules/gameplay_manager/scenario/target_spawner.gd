@@ -4,6 +4,9 @@ extends Node3D
 
 signal target_destroyed ## When player destroys the target
 signal target_hitted ## When player when player hits the target
+## Which area of the target was hit: "critical" or "general". Emitted just
+## before [signal target_hitted], only by targets with separate hit areas.
+signal target_zone_hitted(zone: StringName)
 
 ## Initial quantity of targets
 @export var initial_targets: int = 1
@@ -41,6 +44,7 @@ func _spawn_target() -> void:
 	target.max_position = max_position
 	target.connect("destroyed", Callable(self, "_on_target_destroyed"))
 	target.connect("hitted", Callable(self, "_on_target_hitted"))
+	target.zone_hitted.connect(_on_target_zone_hitted)
 	target.set_position(spawn_position)
 	add_child(target)
 
@@ -50,6 +54,9 @@ func _on_target_destroyed() -> void:
 
 func _on_target_hitted() -> void:
 	target_hitted.emit()
+
+func _on_target_zone_hitted(zone: StringName) -> void:
+	target_zone_hitted.emit(zone)
 
 func _get_valid_target_spawn_position() -> Vector3:
 	var is_position_valid := false

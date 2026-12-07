@@ -6,6 +6,9 @@ extends CharacterBody3D
 
 signal destroyed ## When player destroys the target
 signal hitted ## When player when player hits the target
+## Which area the player hit: "critical" or "general". Only targets with
+## separate hit areas (the default round targets) emit it, just before [signal hitted].
+signal zone_hitted(zone: StringName)
 
 var max_health: float
 var health: float = 0.0:
@@ -26,6 +29,7 @@ var _health_slider: HealthSlider
 func init(size = Vector2(1, 2), behavior: TargetMovementBehavior = TargetMovementBehavior.new(),\
 	new_health: float = 0.0, shape: PackedScene = null) -> void:
 	await ready
+	_target_shape_manager.zone_hitted.connect(zone_hitted.emit)
 	_target_shape_manager.init(size, shape)
 	behavior.init(min_position, max_position)
 	movement_behavior = behavior
