@@ -3,6 +3,7 @@ extends Node3D
 ## The existing aim-test scenario supplies its targets; ordinary Play is unchanged.
 
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
 const Crosshair = preload("res://modules/shared/crosshair.gd")
 const AIM_SCENE = preload("res://assets/default_data/custom_resources/calibrations/aim_test/scenario.tscn")
 const ACCENT := Color("a8e6cf")
@@ -13,6 +14,8 @@ enum Phase { SETUP, RUNNING, PAUSED, RESULTS, INTERRUPTED }
 var _phase: Phase = Phase.SETUP
 var _previous_scenario: Dictionary
 var _baseline: float
+var _baseline_rates: Vector2
+var _trial_curve: String
 var _device: int = -1
 var _device_name: String = ""
 var _device_guid: String = ""
@@ -199,6 +202,9 @@ func _show_setup(message: String = "") -> void:
 		manual_row.visible = not manual_row.visible
 		manual_hint.visible = manual_row.visible)
 	manual_toggle.toggle_mode = true
+	var saved: Variant = SaveManager.settings.get_data("controls", "sensitivity_profile", {})
+	if saved is Dictionary and saved.get("method") == "quick_comparison" and saved.has("original_vertical_speed"):
+		_button(_buttons(), "Export saved comparison", _export_saved_comparison.bind(saved))
 	_status = _label(message, 20, ACCENT)
 	_refresh_controllers()
 	if not _start_button.disabled:
@@ -246,7 +252,9 @@ func _begin_session() -> void:
 	_start_comparison()
 
 func _start_comparison() -> void:
-	_baseline = _saved_speed()
+	_baseline_rates = SaveManager.get_controller_rates()
+	_baseline = _baseline_rates.x
+	_trial_curve = SaveManager.get_controller_curve()
 	_session_seed = randi_range(1, 100000000)
 	_search_results.clear()
 	_curve_trial_samples.clear()
@@ -289,6 +297,8 @@ func _start_round() -> void:
 	_player = _scenario.get_player()
 	_player.controller_only = true
 	_player.controller_device = _device
+	_player.preview_rates = _baseline_rates
+	_player.preview_curve = _trial_curve
 	_player.controller_sensitivity_override = _speeds[_index]
 	_player.start_curve_recording()
 	_player.shooted.connect(_on_shot)
@@ -393,6 +403,7 @@ func _show_results(save_error: String = "") -> void:
 	if not _recommendation.is_empty():
 		_button(actions, "Keep current", _back)
 	_button(actions, "Adjust or retry", _show_setup)
+	_button(actions, "Export results", _export_results)
 
 func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE) -> void:
 	for value: String in values:
@@ -435,21 +446,40 @@ func _miss_text(entry: Dictionary) -> String:
 		return "no misses"
 	return "%d %s" % [misses, "miss" if misses == 1 else "misses"]
 
-func _apply_recommendation() -> void:
-	if _phase != Phase.RESULTS or _recommendation.is_empty():
-		return
-	var speed := float(_recommendation.speed)
-	var err := SaveManager.save_controller_sensitivity(speed, {
+func _comparison_profile() -> Dictionary:
+	var speed := float(_recommendation.get("speed", _baseline))
+	return {
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
 		"aim_stick": "left",
-		"original_speed": _baseline, "recommended_speed": _recommendation.speed,
-		"original_vertical_speed": SaveManager.get_controller_rates().y,
-		"recommended_vertical_speed": Benchmark.scale_rates(SaveManager.get_controller_rates(), speed).y,
-		"response_curve": SaveManager.get_controller_curve(),
+		"original_speed": _baseline, "recommended_speed": speed,
+		"original_vertical_speed": _baseline_rates.y,
+		"recommended_vertical_speed": Benchmark.scale_rates(_baseline_rates, speed).y,
+		"response_curve": _trial_curve,
 		"search": _search_results.duplicate(true), "validation": [],
 		"seed": _session_seed, "validated": false, "method": "quick_comparison",
-	})
+	}
+
+func _export_results() -> void:
+	var profile := _comparison_profile()
+	var rates := Vector2(profile.recommended_speed, profile.recommended_vertical_speed)
+	var source := "comparison_baseline" if _recommendation.is_empty() else "comparison_recommendation"
+	var record := SensitivityExport.report(rates, _trial_curve, source, profile, _curve_trial_samples)
+	_show_results(SensitivityExport.export_and_reveal(record))
+
+func _export_saved_comparison(profile: Dictionary) -> void:
+	var traces: Array = []
+	if profile.seed == _session_seed and profile.search == _search_results:
+		traces = _curve_trial_samples
+	var record := SensitivityExport.report(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), "saved", profile, traces)
+	_show_setup(SensitivityExport.export_and_reveal(record))
+
+func _apply_recommendation() -> void:
+	if _phase != Phase.RESULTS or _recommendation.is_empty():
+		return
+	var profile := _comparison_profile()
+	var speed := float(profile.recommended_speed)
+	var err := SaveManager.save_controller_look(Vector2(speed, profile.recommended_vertical_speed), _trial_curve, profile)
 	if err != OK:
 		_show_results("Could not save the recommendation (%s). You can retry Apply." % error_string(err))
 		return

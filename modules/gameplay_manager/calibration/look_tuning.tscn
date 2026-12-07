@@ -100,6 +100,10 @@ text = "Save (A / ×)"
 unique_name_in_owner = true
 text = "Discard (B / ○)"
 
+[node name="ExportLook" type="Button" parent="HUD/Panel/Body/Actions"]
+unique_name_in_owner = true
+text = "Export saved (Y)"
+
 [node name="CompareBar" type="PanelContainer" parent="HUD"]
 unique_name_in_owner = true
 visible = false
@@ -153,6 +157,7 @@ theme_override_font_sizes/font_size = 30
 
 [node name="ConfirmationMessage" type="Label" parent="HUD/Confirmation/Center/Card/Body"]
 unique_name_in_owner = true
+autowrap_mode = 3
 
 [node name="Divider" type="HSeparator" parent="HUD/Confirmation/Center/Card/Body"]
 
@@ -193,6 +198,10 @@ theme_override_constants/separation = 12
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 42)
 text = "Keep tuning"
+
+[node name="ExportSaved" type="Button" parent="HUD/Confirmation/Center/Card/Body/Actions"]
+unique_name_in_owner = true
+text = "Export saved (Y)"
 
 [node name="Finish" type="Button" parent="HUD/Confirmation/Center/Card/Body/Actions"]
 unique_name_in_owner = true
