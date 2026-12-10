@@ -20,6 +20,8 @@ Open `modules/gameplay_manager/target/shape/sphere/target_shape_sphere.tscn` and
 - `critical_ratio` (default 0.4) sets the critical sphere's radius as a fraction of the target's radius. At 0.4 the critical area covers 16% of the target's outline.
 - `general_darken` (default 0.45) sets how much darker the general sphere is than the target colour chosen in the settings.
 
+Both spheres are drawn unshaded: each is one flat colour with no lighting across it, so the edge of the critical area stays crisp from any angle.
+
 Draw order: both spheres use the transparent render pass at full opacity, so their order can be set. The general sphere doesn't write depth, and the `CriticalMesh` node's **Sorting → Offset** (0.1) draws the critical sphere after it. Walls and other solid objects still hide both spheres, and a nearer target still covers a farther one.
 
 The overall target size still comes from each spawner's `size` (or each aim-test stage's `target_radius`), as before.

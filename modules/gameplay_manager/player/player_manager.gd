@@ -156,7 +156,7 @@ func _handle_joypad_rotation(delta: float) -> void:
 		_rotate_camera(-joypad_dir.y * deg_to_rad(rates.y) * delta)
 
 	if curve_recording_enabled and controller_only:
-		var raw_input := _read_controller_left_stick(controller_device)
+		var raw_input := _read_controller_stick(controller_device)
 
 		curve_samples.append({
 			"time": float(Time.get_ticks_usec() - _curve_recording_start_usec) / 1000000.0,
@@ -173,10 +173,10 @@ func _handle_joypad_rotation(delta: float) -> void:
 			"response_curve": curve
 		})
 
-## Left-stick aim, through its physical stick's saved calibration
+## Right-stick aim, through its physical stick's saved calibration
 func _get_controller_look() -> Vector2:
 	if controller_only:
-		var raw := _read_controller_left_stick(controller_device)
+		var raw := _read_controller_stick(controller_device)
 		var profile := controller_deadzone_profile
 		if profile.is_empty():
 			# Calibration trials (e.g. sensitivity) aim like normal Play, so a
@@ -187,22 +187,22 @@ func _get_controller_look() -> Vector2:
 				profile = saved
 		if profile.is_empty():
 			return _apply_default_look_deadzone(raw)
-		return DeadzoneBenchmark.apply(raw, profile.get("left_stick"))
+		return DeadzoneBenchmark.apply(raw, profile.get("right_stick"))
 	# Preserve existing input mappings when there is no applicable calibration.
 	if not _uses_default_look_bindings():
 		return Input.get_vector("look_left", "look_right", "look_up", "look_down")
-	var calibrated: Variant = _get_calibrated_stick("left", LOOK_ACTIONS)
+	var calibrated: Variant = _get_calibrated_stick("right", LOOK_ACTIONS)
 	if calibrated == null:
 		return Input.get_vector("look_left", "look_right", "look_up", "look_down")
 	return calibrated
 
-## Right-stick movement, through its physical stick's saved calibration.
+## Left-stick movement, through its physical stick's saved calibration.
 ## Keys keep working alongside the stick.
 func _get_movement_input() -> Vector2:
 	var fallback := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if controller_only or not _uses_default_stick_bindings(MOVE_ACTIONS, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, true):
+	if controller_only or not _uses_default_stick_bindings(MOVE_ACTIONS, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, true):
 		return fallback
-	var calibrated: Variant = _get_calibrated_stick("right", MOVE_ACTIONS)
+	var calibrated: Variant = _get_calibrated_stick("left", MOVE_ACTIONS)
 	if calibrated == null:
 		return fallback
 	return (_get_key_vector(MOVE_ACTIONS) + calibrated).limit_length(1.0)
@@ -246,7 +246,7 @@ func _read_controller_left_stick(device: int) -> Vector2:
 	return DeadzoneBenchmark.read_left_stick(device)
 
 func _uses_default_look_bindings() -> bool:
-	return _uses_default_stick_bindings(LOOK_ACTIONS, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, false)
+	return _uses_default_stick_bindings(LOOK_ACTIONS, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, false)
 
 ## True if each action (left, right, up, down) is bound to its usual stick
 ## axis on any controller. With [param allow_keys], keys and mouse buttons may

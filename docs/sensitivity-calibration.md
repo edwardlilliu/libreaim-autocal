@@ -1,10 +1,10 @@
 # Controller sensitivity
 
-Open **Auto Calibrate → Controller Sensitivity → Calibrate** for the live range. Aim with the left stick and fire with RT/R2. Targets are optional. Use the D-pad up/down to select a setting and left/right to change it, or use the mouse. **Save** applies the settings to Play and shows the two saved speeds and curve. With unsaved edits, **Back** opens a prompt with **Keep tuning** selected. If nothing changed, **Back** leaves immediately. The same controls are in **Settings → Controls**, where edits save immediately.
+Open **Auto Calibrate → Controller Sensitivity → Calibrate** for the live range. Aim with the right stick and fire with RT/R2. Targets are optional. Use the D-pad up/down to select a setting and left/right to change it, or use the mouse. **Save** applies the settings to Play and shows the two saved speeds and curve. With unsaved edits, **Back** opens a prompt with **Keep tuning** selected. If nothing changed, **Back** leaves immediately. The same controls are in **Settings → Controls**, where edits save immediately.
 
 After changing a setting, keep aiming and hold **X (Xbox) or Square (PlayStation)** to feel your saved speeds and curve on the same target. Release to return to your edits. The bar at the bottom tells you which settings you are feeling.
 
-Horizontal and vertical speed set degrees per second at full tilt along each axis. The existing deadzone calibration first converts physical travel to usable stick travel. Linear preserves that magnitude. Precision squares it while preserving direction. At 180°/s and half usable travel, horizontal speed is 90°/s on Linear and 45°/s on Precision. At full horizontal travel both turn at 180°/s. The graph displays the same response function that rotates the camera. A save from an older version starts with its previous speed on both axes and the Linear curve.
+Horizontal and vertical speed set degrees per second at full tilt along each axis. The existing deadzone calibration first converts physical travel to usable stick travel. The curve shapes each axis on its own, the way PadForge and DS4Windows apply a stick curve, so the response you tune here is the one an exported profile gives. Linear passes each axis through. Precision squares each axis's travel, so off-axis aim bends slightly toward the stronger axis. At 180°/s and half usable travel, horizontal speed is 90°/s on Linear and 45°/s on Precision. At full horizontal travel both turn at 180°/s. The graph displays the same response function that rotates the camera. A save from an older version starts with its previous speed on both axes and the Linear curve.
 
 Epic documents independent horizontal and vertical look speeds and an input curve that can soften small movements. LibreAim uses its own quadratic Precision curve and degree-per-second units. [Epic Games controller sensitivity settings](https://www.fortnite.com/news/aim-high-test-your-skills-in-the-combine)
 
@@ -12,9 +12,9 @@ Sony's controller profile editor lets a player move the stick and inspect a resp
 
 ## Quick comparison
 
-The number in °/s tells you how far the camera turns in one second with the left stick held fully to one side. At 180°/s, you face behind you in one second. At 360°/s, the same turn takes half a second. The setup screen and horizontal slider show the turnaround time for your setting.
+The number in °/s tells you how far the camera turns in one second with the right stick held fully to one side. At 180°/s, you face behind you in one second. At 360°/s, the same turn takes half a second. The setup screen and horizontal slider show the turnaround time for your setting.
 
-Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Each candidate scales your horizontal and vertical rates together, within their allowed ranges, while retaining your curve. Start once. Aim with the left stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
+Choose **Auto Calibrate → Compare Turn Speeds** for the optional benchmark. Each candidate scales your horizontal and vertical rates together, within their allowed ranges, while retaining your curve. Start once. Aim with the right stick and fire with RT/R2. Each speed presents one wide, one intermediate and one near-center target. The next speed starts as soon as you hit all three or ten seconds of active aiming have elapsed. The HUD shows the current speed, targets hit and time remaining. Three speeds take at most nine targets and 30 seconds of aiming. Esc or Back pauses. Disconnecting cancels the comparison.
 
 As each round starts, a cue below the crosshair shows the turn speed in °/s and whether it is faster, slower, or the same as your saved speed. You can aim and fire as soon as the target appears.
 
@@ -34,12 +34,12 @@ In **Controller Sensitivity**, **Save** applies both axes and the curve to Play.
 
 In **Compare Turn Speeds**, choose **Export results** on the results screen to keep the whole run, including timeouts and per-frame input samples. This works when the result is to keep your baseline. Choose **Apply recommendation** to use the selected settings in Play. After applying, **Export saved comparison** on the setup screen can recreate the round summaries from the saved profile, including after restart. The immediate export after Apply also includes frame samples. Once you leave the scene or start another comparison, the saved profile retains the round summaries. A subsequent manual settings change clears the old recommendation from the game settings.
 
-Each export opens a new dated directory under `user://exports/`. It contains **sensitivity.json** (full LibreAim record, schema version 1) and **LibreAim-Left-Stick.xml** (left-stick mapping for PadForge's DS4Windows importer). Each export gets its own directory so a retry or later session preserves earlier results.
+Each export opens a new dated directory under `user://exports/`. It contains **sensitivity.json** (full LibreAim record, schema version 2) and **LibreAim-Right-Stick.xml** (right-stick mapping for PadForge's DS4Windows importer). Each export gets its own directory so a retry or later session preserves earlier results.
 
 | JSON field | Unit or range | How to read it |
 | --- | --- | --- |
 | `settings.yaw_deg_per_s`, `settings.pitch_deg_per_s` | 1–720 degrees/second per axis | Camera turn rate at full travel along that axis. Both default to 180. The sliders use 0.1-degree/second steps. A D-pad adjustment moves 15 degrees/second. |
-| `radial_exponent` | 1 or 2 | The magnitude of the usable stick input after the deadzone is raised to this power. Linear uses 1 and Precision uses 2. Both preserve direction. |
+| `axis_exponent` | 1 or 2 | Each axis of the usable stick input after the deadzone is raised to this power, keeping its sign, as PadForge applies a curve. Linear uses 1 and Precision uses 2. (Schema version 1 called this `radial_exponent` and applied it to the stick's overall travel.) |
 | `half_turn_seconds` | Seconds | 180 divided by horizontal speed. Useful for matching the rate in another game. |
 | `comparison.baseline`, `comparison.selected` | Same units as settings | Original and selected settings. When no alternative qualifies, both contain the baseline. `settings_source` distinguishes saved, preview, comparison recommendation and comparison baseline. |
 | `rounds[].yaw_deg_per_s`, `pitch_deg_per_s` | Degrees/second | Each candidate's actual rates. Vertical scales with horizontal from the baseline and clamps independently. |
@@ -52,7 +52,7 @@ Each export opens a new dated directory under `user://exports/`. It contains **s
 
 Round fields are under `comparison.rounds[]`. Input traces and the seed live under `comparison`. An unscored tuning export has no comparison section.
 
-**Using PadForge.** In **Profiles → Get Profiles → Import a File**, open the XML, review the preview, import the profile and assign your controller. The export uses the DS4Windows v5 vocabulary and an Xbox 360 virtual output. The left-stick curve is `linear` or `quadratic`. The JSON and a comment in the XML give the full-stick camera rates. Set those rates in the destination game's look controls. If the game uses an arbitrary horizontal slider, time a 180° turn at full horizontal tilt and adjust toward `half_turn_seconds`. Apply the curve in one place to avoid doubling it. Other games may aim with the right virtual stick, and a game's own response, acceleration and diagonal handling can affect the result. The deadzone test retains its separate CSV export. [PadForge import guide](https://padforge.org/docs/guides/profile-import/) · [PadForge field mapping](https://github.com/hifihedgehog/PadForge/issues/561)
+**Using PadForge.** In **Profiles → Get Profiles → Import a File**, open the XML, review the preview, import the profile and assign your controller. The export uses the DS4Windows v5 vocabulary and an Xbox 360 virtual output. The right-stick curve is `linear` or `quadratic`. The JSON and a comment in the XML give the full-stick camera rates. Set those rates in the destination game's look controls. If the game uses an arbitrary horizontal slider, time a 180° turn at full horizontal tilt and adjust toward `half_turn_seconds`. Apply the curve in one place to avoid doubling it. Other games may aim with the right virtual stick, and a game's own response, acceleration and diagonal handling can affect the result. The deadzone test retains its separate CSV export. [PadForge import guide](https://padforge.org/docs/guides/profile-import/) · [PadForge field mapping](https://github.com/hifihedgehog/PadForge/issues/561)
 
 ## Verification
 
@@ -71,7 +71,7 @@ Manual acceptance check:
 1. In Controller Sensitivity, edit both rates and the curve, test the camera, and verify Save and Discard. In Compare Turn Speeds, Start requires a connected controller.
 2. With a controller, complete the quick comparison. Verify aiming speed differs between candidates, mouse input does not move the camera, and the countdown is readable.
 3. Pause and resume; disconnect and restart; confirm no unwanted settings changes.
-4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the left stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
+4. Reach the results screen. If offered a recommendation, select **Apply recommendation**, restart the game, and check the speed in **Settings → Controls**. For a direct comparison in Play, try 90°/s and 360°/s. Holding the right stick fully sideways for half a second should turn the camera by 45° and 180°, respectively.
 5. Run the original Controller Aim Test and normal training modes to check for regressions.
 
 To verify a first launch, import a freshly extracted project into Godot, wait for the initial import to finish, then press **F5**. From **Auto Calibrate**, open **Controller Sensitivity** and **Compare Turn Speeds** in turn.

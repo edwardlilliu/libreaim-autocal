@@ -4,17 +4,17 @@ const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivit
 
 static func look_settings(rates: Vector2, curve: String) -> Dictionary:
 	return {
-		"aim_stick": "left",
+		"aim_stick": "right",
 		"yaw_deg_per_s": rates.x,
 		"pitch_deg_per_s": rates.y,
 		"response_curve": curve,
-		"radial_exponent": 2 if curve == Benchmark.PRECISION else 1,
+		"axis_exponent": 2 if curve == Benchmark.PRECISION else 1,
 		"half_turn_seconds": 180.0 / rates.x,
 	}
 
 static func report(rates: Vector2, curve: String, source: String, profile: Dictionary = {}, traces: Array = []) -> Dictionary:
 	var record := {
-		"format": "libreaim.sensitivity", "schema_version": 1,
+		"format": "libreaim.sensitivity", "schema_version": 2,
 		"exported_at_utc": Time.get_datetime_string_from_system(true) + "Z",
 		"settings_source": source, "settings": look_settings(rates, curve),
 	}
@@ -59,7 +59,7 @@ static func padforge_xml(settings: Dictionary) -> String:
 		+ '<DS4Windows config_version="5">\n'
 		+ '  <!-- Full-stick camera targets in the game: yaw %.3f deg/s, pitch %.3f deg/s. -->\n' % [settings.yaw_deg_per_s, settings.pitch_deg_per_s]
 		+ '  <OutputContDevice>X360</OutputContDevice>\n'
-		+ '  <LSOutputCurveMode>%s</LSOutputCurveMode>\n' % mode
+		+ '  <RSOutputCurveMode>%s</RSOutputCurveMode>\n' % mode
 		+ '</DS4Windows>\n')
 
 static func write_bundle(record: Dictionary, export_root: String = "user://exports") -> Dictionary:
@@ -75,7 +75,7 @@ static func write_bundle(record: Dictionary, export_root: String = "user://expor
 		return {"error": err}
 	var files := {
 		"sensitivity.json": JSON.stringify(record, "\t", false, true) + "\n",
-		"LibreAim-Left-Stick.xml": padforge_xml(record.settings),
+		"LibreAim-Right-Stick.xml": padforge_xml(record.settings),
 	}
 	for filename: String in files:
 		var f := FileAccess.open(staging.path_join(filename), FileAccess.WRITE)

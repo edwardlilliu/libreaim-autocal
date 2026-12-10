@@ -174,7 +174,7 @@ func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Which turn speed helps you aim?", "Each round changes how fast the camera turns when you move the left stick. Try to hit %d targets quickly, with as few misses as you can." % Benchmark.TARGET_COUNT)
+	_clear_screen("Which turn speed helps you aim?", "Each round changes how fast the camera turns when you move the right stick. Try to hit %d targets quickly, with as few misses as you can." % Benchmark.TARGET_COUNT)
 	var rates := SaveManager.get_controller_rates()
 	_label("Your saved speed     %.1f°/s left/right    •    %.1f°/s up/down" % [rates.x, rates.y], 24, ACCENT)
 	_label("°/s means degrees per second. " + Benchmark.turn_around_hint(rates.x), 22)
@@ -477,7 +477,7 @@ func _comparison_profile() -> Dictionary:
 	return {
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
-		"aim_stick": "left",
+		"aim_stick": "right",
 		"original_speed": _baseline, "recommended_speed": speed,
 		"original_vertical_speed": _baseline_rates.y,
 		"recommended_vertical_speed": Benchmark.scale_rates(_baseline_rates, speed).y,

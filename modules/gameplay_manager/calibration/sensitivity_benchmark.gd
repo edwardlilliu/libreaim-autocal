@@ -25,10 +25,15 @@ static func resolve_speed(value: Variant) -> float:
 	return clampf(float(value), MIN_SPEED, MAX_SPEED)
 
 ## Both axes reach their own maximum at full tilt along that axis.
-## A radial curve preserves direction, including diagonals.
+## The curve shapes each axis on its own, the way PadForge (and DS4Windows)
+## apply a stick curve, so what is tuned here is what an exported profile
+## gives. Precision squares each axis's travel; off-axis aim bends toward the
+## stronger axis, as it does in those mappers.
 static func response(stick: Vector2, curve: String) -> Vector2:
 	var input := stick.limit_length(1.0)
-	return input * input.length() if curve == PRECISION else input
+	if curve == PRECISION:
+		return Vector2(input.x * absf(input.x), input.y * absf(input.y))
+	return input
 
 static func scale_rates(rates: Vector2, horizontal: float) -> Vector2:
 	var speed := resolve_speed(horizontal)
@@ -37,7 +42,7 @@ static func scale_rates(rates: Vector2, horizontal: float) -> Vector2:
 static func turn_around_hint(horizontal_speed: float) -> String:
 	var seconds := String.num(180.0 / resolve_speed(horizontal_speed), 2).trim_suffix(".0")
 	var unit := "second" if seconds == "1" else "seconds"
-	return "Hold the left stick all the way to either side to turn around (180°) in %s %s." % [seconds, unit]
+	return "Hold the right stick all the way to either side to turn around (180°) in %s %s." % [seconds, unit]
 
 static func candidates(baseline: float) -> Array[float]:
 	var values: Array[float] = []

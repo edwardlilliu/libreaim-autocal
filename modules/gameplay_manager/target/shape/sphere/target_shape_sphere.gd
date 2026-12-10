@@ -31,19 +31,19 @@ func init(size: Vector2, color: Color) -> void:
 	_connect_to_hitboxes()
 
 func set_target_material(color: Color) -> void:
-	_mesh_instance.material_override = _material(color.darkened(general_darken), 0.25)
-	_critical_mesh.material_override = _material(color, 0.5)
+	_mesh_instance.material_override = _material(color.darkened(general_darken))
+	_critical_mesh.material_override = _material(color)
 
-## Same look as the original target material. Both spheres use the transparent
-## pass (at full opacity), where draw order can be set: the general sphere
-## doesn't write depth, and the critical mesh's Sorting Offset draws it after
-## (in front of) the general one. Walls and other solid objects still hide both.
-func _material(color: Color, emission: float) -> StandardMaterial3D:
+## Flat, unshaded color: no lighting or shadow across the sphere, so each area
+## is one solid color and the edge between them is crisp. Both spheres use the
+## transparent pass (at full opacity), where draw order can be set: the general
+## sphere doesn't write depth, and the critical mesh's Sorting Offset draws it
+## after (in front of) the general one. Walls and other solid objects still
+## hide both.
+func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = color
-	material.emission_enabled = true
-	material.emission = color
-	material.emission_energy_multiplier = emission
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return material
 
@@ -56,6 +56,7 @@ func _sphere_mesh(radius: float) -> SphereMesh:
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = radius * 2.0
-	mesh.radial_segments = 24
-	mesh.rings = 12
+	# Flat shading shows the outline's facets, so use a smoother mesh
+	mesh.radial_segments = 48
+	mesh.rings = 24
 	return mesh

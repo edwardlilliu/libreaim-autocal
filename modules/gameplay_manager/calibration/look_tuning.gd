@@ -59,7 +59,7 @@ func _preview(rates: Vector2, curve: String) -> void:
 	_comparing_saved = _comparing_saved and changed
 	player.preview_rates = SaveManager.get_controller_rates() if _comparing_saved else rates
 	player.preview_curve = _starting_curve if _comparing_saved else curve
-	%Hint.text = "Move the left stick. At 50%% travel, you get %d%% of full turn speed." % (50 if player.preview_curve == SaveManager.Sensitivity.LINEAR else 25)
+	%Hint.text = "Move the right stick. At 50%% travel, you get %d%% of full turn speed." % (50 if player.preview_curve == SaveManager.Sensitivity.LINEAR else 25)
 	%CompareBar.visible = changed and not %Confirmation.visible
 	var active := player.preview_rates
 	%ActiveLook.text = "%s   ·   %.1f°/s left/right   ·   %.1f°/s up/down   ·   %s" % [
@@ -97,8 +97,9 @@ func _input(event: InputEvent) -> void:
 		_confirmation_input(event)
 		return
 	if event is InputEventJoypadMotion:
-		# The project's UI arrows also bind to the left stick. Aiming must
-		# never edit a slider or move keyboard focus in the live range.
+		# The project's UI arrows bind to the left stick, which does nothing
+		# here (aiming is on the right stick). It must never edit a slider or
+		# move keyboard focus in the live range.
 		if event.axis in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y]:
 			get_viewport().set_input_as_handled()
 		return

@@ -87,7 +87,7 @@ theme_override_colors/font_color = Color(0.66, 0.90, 0.81, 1)
 
 [node name="Help" type="Label" parent="HUD/Panel/Body"]
 autowrap_mode = 3
-text = "Left stick to aim • RT/R2 to shoot\nD-pad ↑↓ selects • ←→ adjusts"
+text = "Right stick to aim • RT/R2 to shoot\nD-pad ↑↓ selects • ←→ adjusts"
 
 [node name="Actions" type="HBoxContainer" parent="HUD/Panel/Body"]
 theme_override_constants/separation = 12

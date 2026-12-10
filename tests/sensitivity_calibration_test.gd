@@ -46,7 +46,7 @@ func set_axis(device: int, axis: JoyAxis, strength: float) -> void:
 
 ## Send a real Godot axis event. Measure the player's yaw at a fixed delta,
 ## then release the virtual stick before the next frame.
-func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAxis = JOY_AXIS_LEFT_X) -> float:
+func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAxis = JOY_AXIS_RIGHT_X) -> float:
 	set_axis(device, axis, strength)
 	var initial: float = player.rotation.y
 	player._process(0.25)
@@ -116,7 +116,7 @@ func run() -> void:
 		flow._player._input(mouse)
 		check(flow._player.rotation.is_equal_approx(old_rotation), "mouse cannot contaminate benchmark")
 		if rounds == 0:
-			check(is_zero_approx(quarter_second_turn(flow._player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim during calibration")
+			check(is_zero_approx(quarter_second_turn(flow._player, 12, 1.0, JOY_AXIS_LEFT_X)), "left stick cannot aim during calibration")
 			flow._pause_round()
 			var elapsed: float = flow._elapsed
 			flow._process(5.0)
@@ -293,7 +293,9 @@ func verify_live_tuning(saves, global) -> void:
 	look.yaw_slider.value = 180
 	var linear_turn := quarter_second_turn(live.player, 0, 0.6)
 	check(is_equal_approx(linear_turn, 22.5), "half effective stick travel gives half horizontal speed on Linear")
-	check(look.yaw_slider.value == 180, "left stick aims without changing focused slider")
+	check(look.yaw_slider.value == 180, "right stick aims without changing focused slider")
+	# The UI arrows bind to the left stick; in the live range it must do nothing
+	check(is_zero_approx(quarter_second_turn(live.player, 0, 0.6, JOY_AXIS_LEFT_X)) and look.yaw_slider.value == 180, "left stick neither aims nor edits the focused slider")
 	pad_button(0, JOY_BUTTON_DPAD_DOWN)
 	pad_button(0, JOY_BUTTON_DPAD_RIGHT)
 	check(look.rates() == Vector2(180, 105), "D-pad adjusts only the selected axis")
@@ -317,10 +319,10 @@ func verify_live_tuning(saves, global) -> void:
 	live._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	check(live.player.preview_curve == "precision", "losing focus releases the comparison")
 	set_button(0, JOY_BUTTON_X, false)
-	set_axis(0, JOY_AXIS_LEFT_X, 0.6)
+	set_axis(0, JOY_AXIS_RIGHT_X, 0.6)
 	live._process(0.0)
 	check("50%" in live.get_node("%Reading").text and "25%" in live.get_node("%Reading").text, "live graph readout matches actual camera response")
-	set_axis(0, JOY_AXIS_LEFT_X, 0.0)
+	set_axis(0, JOY_AXIS_RIGHT_X, 0.0)
 	var shots := [0]
 	live.player.shooted.connect(func(): shots[0] += 1)
 	pad_button(0, JOY_BUTTON_RIGHT_SHOULDER)
@@ -332,19 +334,19 @@ func verify_live_tuning(saves, global) -> void:
 	check(is_equal_approx(full_turn, 45.0), "both curves retain the same full-stick turn speed")
 	var camera: Camera3D = live.player.get_node("Head/Camera3D")
 	var before := camera.rotation.x
-	set_axis(0, JOY_AXIS_LEFT_Y, -1.0)
+	set_axis(0, JOY_AXIS_RIGHT_Y, -1.0)
 	live.player._process(0.25)
-	set_axis(0, JOY_AXIS_LEFT_Y, 0.0)
+	set_axis(0, JOY_AXIS_RIGHT_Y, 0.0)
 	check(is_equal_approx(rad_to_deg(camera.rotation.x - before), 22.5), "vertical preview uses its own speed")
 	check(saves.get_controller_rates() == old_rates and saves.get_controller_curve() == "linear", "preview edits stay local")
 	pad_button(0, JOY_BUTTON_B)
 	check(live.get_node("%Confirmation").visible and live.get_node("%KeepTuning").has_focus(), "Back opens discard with Keep tuning selected")
 	var yaw_before: float = live.player.rotation.y
-	set_axis(0, JOY_AXIS_LEFT_X, 1)
+	set_axis(0, JOY_AXIS_RIGHT_X, 1)
 	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 1)
 	await settle()
 	check(is_equal_approx(live.player.rotation.y, yaw_before) and shots[0] == 1, "the confirmation blocks aiming and shooting")
-	set_axis(0, JOY_AXIS_LEFT_X, 0)
+	set_axis(0, JOY_AXIS_RIGHT_X, 0)
 	set_axis(0, JOY_AXIS_TRIGGER_RIGHT, 0)
 	pad_button(0, JOY_BUTTON_A)
 	check(not live.get_node("%Confirmation").visible and look.curve_button.has_focus(), "keeping edits restores the selected control")
@@ -384,10 +386,10 @@ func verify_live_tuning(saves, global) -> void:
 	pad_button(0, JOY_BUTTON_Y)
 	var receipt: String = live.get_node("%ConfirmationMessage").text
 	var manual := read_export(receipt)
-	check(manual.settings.radial_exponent == 2 and manual.settings.pitch_deg_per_s == 60 and manual.settings.half_turn_seconds == 1.5 and not manual.has("comparison"), "saved tuning exports both axes and its true radial exponent without trial results")
-	var xml_path := receipt.get_slice(" to ", 1).path_join("LibreAim-Left-Stick.xml")
+	check(manual.settings.axis_exponent == 2 and manual.settings.aim_stick == "right" and manual.schema_version == 2 and manual.settings.pitch_deg_per_s == 60 and manual.settings.half_turn_seconds == 1.5 and not manual.has("comparison"), "saved tuning exports both axes, the aiming stick and its true per-axis exponent without trial results")
+	var xml_path := receipt.get_slice(" to ", 1).path_join("LibreAim-Right-Stick.xml")
 	var xml := XMLParser.new()
-	check(xml.open(xml_path) == OK and "<LSOutputCurveMode>quadratic</LSOutputCurveMode>" in FileAccess.get_file_as_string(xml_path), "Precision emits a parseable DS4Windows curve profile")
+	check(xml.open(xml_path) == OK and "<RSOutputCurveMode>quadratic</RSOutputCurveMode>" in FileAccess.get_file_as_string(xml_path), "Precision emits a parseable DS4Windows right-stick curve profile")
 	check(SensitivityExport.write_bundle(manual, xml_path).error != OK, "a blocked export destination reports failure")
 	pad_button(0, JOY_BUTTON_A)
 	await settle()
@@ -406,7 +408,8 @@ func verify_live_tuning(saves, global) -> void:
 	await settle()
 	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "restoring all settings makes Back exit without a prompt")
 	var diag := Vector2(0.3, 0.4)
-	check(Benchmark.response(diag, "precision").is_equal_approx(Vector2(0.15, 0.2)), "radial curve preserves diagonal direction")
+	check(Benchmark.response(diag, "precision").is_equal_approx(Vector2(0.09, 0.16)), "Precision squares each axis on its own, as PadForge does")
+	check(Benchmark.response(Vector2(-0.5, 0.0), "precision").is_equal_approx(Vector2(-0.25, 0.0)) and Benchmark.response(diag, "linear") == diag, "per-axis curve keeps each axis's sign; Linear passes through")
 	check(Benchmark.scale_rates(Vector2(120, 60), 180) == Vector2(180, 90), "optional comparison preserves vertical-to-horizontal ratio")
 	print("90 deg/s pitch at full stick: 22.50 degrees in 0.25s; 180 deg/s yaw at half travel: %.2f Linear, %.2f Precision" % [linear_turn, precision_turn])
 
@@ -422,13 +425,13 @@ func verify_reload() -> void:
 	var player = current_scene._scenario.get_player()
 	var applied_turn := quarter_second_turn(player, 12)
 	check(is_equal_approx(quarter_second_turn(player, 12, 0.6), 7.5), "Play uses the saved curve after restart")
-	check(is_zero_approx(quarter_second_turn(player, 12, 1.0, JOY_AXIS_RIGHT_X)), "right stick cannot aim in Play")
-	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
-	check(player._get_movement_input().is_zero_approx(), "aiming leaves movement centered")
-	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
+	check(is_zero_approx(quarter_second_turn(player, 12, 1.0, JOY_AXIS_LEFT_X)), "left stick cannot aim in Play")
 	set_axis(12, JOY_AXIS_RIGHT_Y, -1.0)
-	check(player._get_movement_input().is_equal_approx(Vector2.UP), "right stick moves forward")
+	check(player._get_movement_input().is_zero_approx(), "aiming leaves movement centered")
 	set_axis(12, JOY_AXIS_RIGHT_Y, 0.0)
+	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
+	check(player._get_movement_input().is_equal_approx(Vector2.UP), "left stick moves forward")
+	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	check(not current_scene._timer.is_stopped(), "RT fires the first shot and starts normal Play")
