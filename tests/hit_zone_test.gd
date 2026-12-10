@@ -92,12 +92,14 @@ func aim_at(player: Node3D, point: Vector3) -> void:
 
 func shoot(player: Node3D) -> void:
 	if player.controller_only:
-		# Calibration rounds only listen to the selected controller
-		var button := InputEventJoypadButton.new()
-		button.device = player.controller_device
-		button.button_index = JOY_BUTTON_RIGHT_SHOULDER
-		button.pressed = true
-		player._input(button)
+		# Calibration rounds only listen to the selected controller, which
+		# fires with a full right-trigger pull (released again to rearm)
+		for strength in [1.0, 0.0]:
+			var trigger := InputEventJoypadMotion.new()
+			trigger.device = player.controller_device
+			trigger.axis = JOY_AXIS_TRIGGER_RIGHT
+			trigger.axis_value = strength
+			player._input(trigger)
 		return
 	var event := InputEventAction.new()
 	event.action = &"shoot"
@@ -232,68 +234,77 @@ func aim_test_round(global) -> void:
 	check(end_ui.get_node("%CriticalHits").visible and end_ui.get_node("%CriticalHits/Value").text.begins_with(str(expected[&"critical"]) + " "), "aim test: critical score on end screen")
 	check(end_ui.get_node("%GeneralHits").visible and end_ui.get_node("%GeneralHits/Value").text.begins_with(str(expected[&"general"]) + " "), "aim test: general score on end screen")
 
-## Sensitivity calibration: real controller shots in measured rounds, then the
-## results table and the saved profile keep critical and general hits apart
+## Compare Turn Speeds: real trigger pulls at each round's targets, then the
+## results table, the round results and the export keep both areas apart
 func sensitivity_rounds(global) -> void:
 	var saves = root.get_node("SaveManager")
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
 	global.current_scenario = global.scenarios["random"]
-	var flow_script: Script = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
+	var Flow: Script = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
+	var Benchmark: Script = load("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 	var flow = load("res://tests/simulated_sensitivity_calibration.gd").new()
 	root.add_child(flow)
 	current_scene.queue_free()
 	current_scene = flow
 	await settle()
-	flow._device = 0
-	flow._baseline = 100.0
-	flow._session_seed = 4242
-	flow._queue.assign([{"speed": 100.0, "seed": 4242}, {"speed": 130.0, "seed": 4242}])
-	flow._show_ready()
+	flow._device = 12
+	flow._start_comparison()
 	var expected_rounds: Array[Dictionary] = []
 	var rounds := 0
-	while flow._phase != flow_script.Phase.RESULTS and rounds < 12:
-		var practice: bool = flow._practice
-		flow._start_round()
+	while flow._phase == Flow.Phase.RUNNING and rounds < 5:
 		await settle()
 		zones.clear()
 		hits = 0
 		flow._scenario.target_zone_hitted.connect(func(zone: StringName) -> void: zones.append(zone))
 		flow._scenario.target_hitted.connect(func() -> void: hits += 1)
 		var counts := {&"critical": 0, &"general": 0}
+		var round_index: int = flow._index
 		var shots := 0
 		var waits := 0
-		while flow._phase == flow_script.Phase.RUNNING and flow._round_active and shots < 40 and waits < 100:
+		while flow._phase == Flow.Phase.RUNNING and flow._index == round_index and flow._round_active and shots < 12 and waits < 100:
 			var targets := round_targets()
 			if targets.is_empty():
 				waits += 1
 				await settle()
 				continue
-			# Speeds differ in hit quality: the faster trial lands fewer criticals
-			var critical_shot: bool = shots % 3 != 2 if is_equal_approx(flow._queue[flow._index].speed, 100.0) else shots % 3 == 0
+			# Each round gets its own mix, so the rounds can be told apart
+			var critical_shot: bool = (shots + rounds) % 3 != 2
 			var kind := "critical_inner" if critical_shot else "general_ring"
 			var zone := shot_at(flow._player, targets[0], kind, shots * 2.399)
-			check(zone == (&"critical" if critical_shot else &"general"), "sensitivity round: %s shot reported '%s'" % [kind, zone])
+			check(zone == (&"critical" if critical_shot else &"general"), "compare speeds round %d: %s shot reported '%s'" % [rounds + 1, kind, zone])
 			if zone != &"":
 				counts[zone] += 1
 			shots += 1
-			flow._elapsed += 1.5
 			await settle(2)
-		await settle()
-		if not practice:
-			expected_rounds.append({"speed": float(flow._search_results[-1].speed) if not flow._search_results.is_empty() else 0.0, "critical": counts[&"critical"], "general": counts[&"general"]})
+		check(shots == Benchmark.TARGET_COUNT, "compare speeds round %d: every trigger pull on a target was a hit" % (rounds + 1))
+		expected_rounds.append({"critical": counts[&"critical"], "general": counts[&"general"]})
 		rounds += 1
-	check(flow._phase == flow_script.Phase.RESULTS, "sensitivity: flow reaches results")
-	check(flow._search_results.size() == 2, "sensitivity: two measured rounds")
+		await settle()
+	check(flow._phase == Flow.Phase.RESULTS, "compare speeds: flow reaches results")
+	check(flow._search_results.size() == expected_rounds.size() and rounds == 3, "compare speeds: three rounds measured")
 	for i in range(mini(flow._search_results.size(), expected_rounds.size())):
 		var result: Dictionary = flow._search_results[i]
-		check(result.has("critical_hits") and result.has("general_hits"), "sensitivity: round result keeps both hit counts")
-		check(int(result.critical_hits) == expected_rounds[i].critical and int(result.general_hits) == expected_rounds[i].general, "sensitivity: round %d counts %d/%d, expected %d/%d" % [i + 1, int(result.get("critical_hits", -1)), int(result.get("general_hits", -1)), expected_rounds[i].critical, expected_rounds[i].general])
-		check(int(result.critical_hits) + int(result.general_hits) == int(result.hits), "sensitivity: areas add up to the round's hits")
-	var headers := []
+		check(result.has("critical_hits") and result.has("general_hits"), "compare speeds: round result keeps both hit counts")
+		check(int(result.get("critical_hits", -1)) == expected_rounds[i].critical and int(result.get("general_hits", -1)) == expected_rounds[i].general, "compare speeds: round %d counts %d/%d, expected %d/%d" % [i + 1, int(result.get("critical_hits", -1)), int(result.get("general_hits", -1)), expected_rounds[i].critical, expected_rounds[i].general])
+		check(int(result.get("critical_hits", 0)) + int(result.get("general_hits", 0)) == int(result.hits), "compare speeds: areas add up to the round's hits")
+	var cells := []
 	for grid in flow._body.find_children("*", "GridContainer", true, false):
 		for cell in grid.get_children():
-			headers.append(cell.text)
-	check(headers.has("CRITICAL") and headers.has("GENERAL"), "sensitivity: results table has separate critical and general columns")
+			cells.append(cell.text)
+	check(cells.has("Critical") and cells.has("General"), "compare speeds: results table has separate Critical and General columns")
+	check(cells.size() == 6 * (rounds + 1), "compare speeds: one six-column row per round under the header")
+	var export_button: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export results").front()
+	export_button.pressed.emit()
+	var receipts: Array = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported "))
+	check(not receipts.is_empty(), "compare speeds: results export")
+	if not receipts.is_empty():
+		var folder: String = receipts[0].text.get_slice(" to ", 1).strip_edges()
+		var exported = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("sensitivity.json")))
+		check(exported is Dictionary and exported.comparison.rounds.size() == expected_rounds.size(), "compare speeds: export has every round")
+		if exported is Dictionary:
+			for i in range(mini(exported.comparison.rounds.size(), expected_rounds.size())):
+				var row: Dictionary = exported.comparison.rounds[i]
+				check(int(row.get("critical_hits", -1)) == expected_rounds[i].critical and int(row.get("general_hits", -1)) == expected_rounds[i].general, "compare speeds: exported round %d keeps both hit counts" % (i + 1))
 	flow._clear_round()
 	flow.queue_free()
 	await settle()

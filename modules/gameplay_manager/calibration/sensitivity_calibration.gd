@@ -336,18 +336,12 @@ func _process(delta: float) -> void:
 		_on_finished()
 
 func _update_hud() -> void:
-<<<<<<< HEAD
-	var total := 3 if _practice else Benchmark.TARGET_COUNT
-	var stage := maxi(0, _spawner._stage_index) + 1 if is_instance_valid(_spawner) else 1
-	_hud_text.text = "%s • Stage %d / 3\nTargets %d / %d   |   %.1f s\nCritical %d   •   General %d\nEsc / Back: pause" % ["Practice" if _practice else "Measured round", stage, _hits, total, _elapsed, _critical_hits, _general_hits]
-=======
 	var speed := _speeds[_index]
 	_round_cue.modulate.a = 1.0 - clampf((_elapsed - CUE_HOLD) / CUE_FADE, 0.0, 1.0)
 	_round_cue.visible = _elapsed < CUE_HOLD + CUE_FADE
 	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
-	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nEsc / Back to pause" % [
-		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining]
->>>>>>> e6740488625af7005bd57fb6c9544d305bce306f
+	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nCritical %d   •   General %d\nEsc / Back to pause" % [
+		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining, _critical_hits, _general_hits]
 
 func _speed_label(speed: float) -> String:
 	if is_equal_approx(speed, _baseline):
@@ -381,28 +375,14 @@ func _finish_round() -> void:
 	if _phase != Phase.RUNNING:
 		return
 
-<<<<<<< HEAD
-	var curve_samples: Array[Dictionary] = []
-
-	if not _practice and is_instance_valid(_player):
-		curve_samples = _player.stop_curve_recording()
-
-		_curve_trial_samples.append({
-			"speed": float(_queue[_index].speed),
-			"validation": _validation,
-			"samples": curve_samples
-		})
-
-	var result := Benchmark.result(float(_queue[_index].speed), _elapsed, _shots, _hits, _times, _device_name, _device_guid)
-	# Kept with each round (and in the saved profile) so later tuning can look
-	# at hit quality, not only time and accuracy
-	result["critical_hits"] = _critical_hits
-	result["general_hits"] = _general_hits
-=======
 	var speed := _speeds[_index]
 	_curve_trial_samples.append({"speed": speed, "samples": _player.stop_curve_recording()})
-	_search_results.append(Benchmark.result(speed, _elapsed, _shots, _hits, _times, _device_name, _device_guid))
->>>>>>> e6740488625af7005bd57fb6c9544d305bce306f
+	var result := Benchmark.result(speed, _elapsed, _shots, _hits, _times, _device_name, _device_guid)
+	# Kept with each round (and in the saved profile and export) so later tuning
+	# can look at hit quality, not only time and misses
+	result["critical_hits"] = _critical_hits
+	result["general_hits"] = _general_hits
+	_search_results.append(result)
 	_clear_round()
 	_index += 1
 	if _index < _speeds.size():
@@ -415,33 +395,32 @@ func _finish_round() -> void:
 
 func _show_results(save_error: String = "") -> void:
 	_phase = Phase.RESULTS
-<<<<<<< HEAD
-	_clear_screen("A faster setting to try" if _validated else "No clear improvement found", "These short trials are a starting point, not a guarantee of your ideal sensitivity.")
-	_label("Current: %.1f°/s%s" % [_baseline, "   →   Recommended: %.1f°/s" % float(_recommendation.speed) if _validated else "   •   Keep your current setting"], 28, ACCENT)
-	var results := _validation_results if _validation else _search_results
-	_label("VALIDATION RESULTS" if _validation else "BENCHMARK RESULTS", 18, ACCENT)
-	_results_table(results)
-	_label("A recommendation needs at least 5% faster completion with accuracy no more than 2 percentage points lower, including on fresh validation targets.", 20)
-=======
 	var title := "Keep your saved speed · %.1f°/s" % _baseline
 	if not _recommendation.is_empty():
 		title = "Try %.1f°/s in Play" % float(_recommendation.speed)
 	_clear_screen(title, _result_explanation())
 	var table := GridContainer.new()
-	table.columns = 4
+	table.columns = 6
 	table.add_theme_constant_override("h_separation", 32)
 	table.add_theme_constant_override("v_separation", 10)
 	_body.add_child(table)
-	_result_row(table, ["Turn speed", "Round time", "Misses", "Time + miss penalty"], ACCENT)
+	_result_row(table, ["Turn speed", "Round time", "Misses", "Time + miss penalty", "Critical", "General"], ACCENT)
+	var critical_total := 0
+	var general_total := 0
 	for entry in _search_results:
 		var setting := "%s  ·  %.1f°/s" % [_speed_label(entry.speed), entry.speed]
 		var misses := int(entry.shots) - int(entry.hits)
 		var time := "%.2f s" % entry.seconds if entry.valid else "Timed out (%d/%d hits)" % [entry.hits, Benchmark.TARGET_COUNT]
 		var score := "%.2f s" % Benchmark.adjusted_seconds(entry) if entry.valid else "—"
-		_result_row(table, [setting, time, str(misses), score])
+		var critical := int(entry.get("critical_hits", 0))
+		var general := int(entry.get("general_hits", 0))
+		critical_total += critical
+		general_total += general
+		_result_row(table, [setting, time, str(misses), score, str(critical), str(general)])
+	if critical_total + general_total > 0:
+		_label("All rounds: %d critical hits (%d%%)   •   %d general hits" % [critical_total, roundi(100.0 * critical_total / (critical_total + general_total)), general_total], 20)
 	if not save_error.is_empty():
 		_label(save_error, 20, ACCENT)
->>>>>>> e6740488625af7005bd57fb6c9544d305bce306f
 	var actions := _buttons()
 	if not _recommendation.is_empty():
 		_button(actions, "Apply recommendation", _apply_recommendation, true).grab_focus()
@@ -452,48 +431,6 @@ func _show_results(save_error: String = "") -> void:
 	_button(actions, "Adjust or retry", _show_setup)
 	_button(actions, "Export results", _export_results)
 
-<<<<<<< HEAD
-## One row per measured round, with critical and general hits as separate scores
-func _results_table(results: Array[Dictionary]) -> void:
-	var grid := GridContainer.new()
-	grid.columns = 7
-	grid.add_theme_constant_override("h_separation", 28)
-	grid.add_theme_constant_override("v_separation", 8)
-	_body.add_child(grid)
-	var headers := ["", "SPEED", "TIME", "ACCURACY", "SHOTS", "CRITICAL", "GENERAL"]
-	for header in headers:
-		_cell(grid, header, 16, ACCENT)
-	var critical_total := 0
-	var general_total := 0
-	for entry in results:
-		var critical := int(entry.get("critical_hits", 0))
-		var general := int(entry.get("general_hits", 0))
-		critical_total += critical
-		general_total += general
-		_cell(grid, "Current" if is_equal_approx(float(entry.speed), _baseline) else "Trial")
-		_cell(grid, "%.1f°/s" % float(entry.speed))
-		_cell(grid, "%.2f s" % float(entry.seconds))
-		_cell(grid, "%.1f%%" % (float(entry.accuracy) * 100.0))
-		_cell(grid, str(int(entry.shots)))
-		_cell(grid, str(critical), 22, Color("ffb546"))
-		_cell(grid, str(general))
-	var total := critical_total + general_total
-	if total > 0:
-		_label("All rounds: %d critical hits (%d%%)   •   %d general hits" % [critical_total, roundi(100.0 * critical_total / total), general_total], 20)
-
-func _cell(grid: GridContainer, text: String, size: int = 22, color: Color = Color.WHITE) -> void:
-	var cell := Label.new()
-	cell.text = text
-	cell.add_theme_font_size_override("font_size", size)
-	cell.add_theme_color_override("font_color", color)
-	grid.add_child(cell)
-
-func _apply_recommendation() -> void:
-	if _phase != Phase.RESULTS or not _validated or _recommendation.is_empty():
-		return
-	SaveManager.settings.set_data("controls", "controller_sensitivity", float(_recommendation.speed))
-	SaveManager.settings.set_data("controls", "sensitivity_profile", {
-=======
 func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE) -> void:
 	for value: String in values:
 		var cell := Label.new()
@@ -538,7 +475,6 @@ func _miss_text(entry: Dictionary) -> String:
 func _comparison_profile() -> Dictionary:
 	var speed := float(_recommendation.get("speed", _baseline))
 	return {
->>>>>>> e6740488625af7005bd57fb6c9544d305bce306f
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
 		"aim_stick": "left",

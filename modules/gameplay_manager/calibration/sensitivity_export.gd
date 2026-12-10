@@ -29,6 +29,9 @@ static func report(rates: Vector2, curve: String, source: String, profile: Dicti
 			"yaw_deg_per_s": tested.x, "pitch_deg_per_s": tested.y,
 			"elapsed_seconds": entry.seconds, "shots": entry.shots, "hits": entry.hits,
 			"misses": int(entry.shots) - int(entry.hits), "accuracy": entry.accuracy,
+			# Hits on the targets' critical / general areas (null in profiles saved
+			# before hit areas existed)
+			"critical_hits": entry.get("critical_hits"), "general_hits": entry.get("general_hits"),
 			"completed": entry.valid, "target_seconds": entry.target_seconds,
 			"adjusted_seconds": Benchmark.adjusted_seconds(entry) if entry.valid else null,
 		})
