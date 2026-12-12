@@ -52,11 +52,15 @@ func _set_current_calibration_description(type: String) -> void:
 
 ## Loads the calibration mode
 func _start_calibration() -> void:
+	# One sensitivity calibration: it measures and suggests, and opens the live
+	# range for fine-tuning (by hand or from its suggestion)
 	if Global.current_calibration.get("id", "") == "sensitivity":
-		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/look_tuning.tscn")
-		return
-	if Global.current_calibration.get("id", "") == "compare_speeds":
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/sensitivity_calibration.tscn")
+		return
+	# The aim test fine-tunes the saved curve (it can still be played as plain
+	# practice from its own setup screen)
+	if Global.current_calibration.get("id", "") == "aim_test":
+		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/aim_curve_calibration.tscn")
 		return
 	if Global.current_calibration.get("id", "") == "deadzone":
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/deadzone_calibration.tscn")

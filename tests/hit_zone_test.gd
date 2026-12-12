@@ -234,24 +234,27 @@ func aim_test_round(global) -> void:
 	check(end_ui.get_node("%CriticalHits").visible and end_ui.get_node("%CriticalHits/Value").text.begins_with(str(expected[&"critical"]) + " "), "aim test: critical score on end screen")
 	check(end_ui.get_node("%GeneralHits").visible and end_ui.get_node("%GeneralHits/Value").text.begins_with(str(expected[&"general"]) + " "), "aim test: general score on end screen")
 
-## Compare Turn Speeds: real trigger pulls at each round's targets, then the
-## results table, the round results and the export keep both areas apart
+## Sensitivity calibration: real trigger pulls at each round's targets
+## (including turns behind the player), then the check table, the round
+## results and the export keep both areas apart
 func sensitivity_rounds(global) -> void:
 	var saves = root.get_node("SaveManager")
 	saves.settings.set_data("controls", "controller_sensitivity", 100.0)
 	global.current_scenario = global.scenarios["random"]
 	var Flow: Script = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
-	var Benchmark: Script = load("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 	var flow = load("res://tests/simulated_sensitivity_calibration.gd").new()
 	root.add_child(flow)
 	current_scene.queue_free()
 	current_scene = flow
 	await settle()
 	flow._device = 12
-	flow._start_comparison()
+	flow._device_guid = "hit-zone-test"
+	flow._start_calibration()
 	var expected_rounds: Array[Dictionary] = []
 	var rounds := 0
-	while flow._phase == Flow.Phase.RUNNING and rounds < 5:
+	while flow._phase in [Flow.Phase.RUNNING, Flow.Phase.BRIEFING] and rounds < 60:
+		if flow._phase == Flow.Phase.BRIEFING:
+			flow._continue()
 		await settle()
 		zones.clear()
 		hits = 0
@@ -259,9 +262,11 @@ func sensitivity_rounds(global) -> void:
 		flow._scenario.target_hitted.connect(func() -> void: hits += 1)
 		var counts := {&"critical": 0, &"general": 0}
 		var round_index: int = flow._index
+		var total: int = flow._round.targets.size()
+		var warmup: bool = flow._round.step == Flow.Step.WARMUP
 		var shots := 0
 		var waits := 0
-		while flow._phase == Flow.Phase.RUNNING and flow._index == round_index and flow._round_active and shots < 12 and waits < 100:
+		while flow._phase == Flow.Phase.RUNNING and flow._index == round_index and flow._round_active and shots < total + 4 and waits < 100:
 			var targets := round_targets()
 			if targets.is_empty():
 				waits += 1
@@ -271,40 +276,43 @@ func sensitivity_rounds(global) -> void:
 			var critical_shot: bool = (shots + rounds) % 3 != 2
 			var kind := "critical_inner" if critical_shot else "general_ring"
 			var zone := shot_at(flow._player, targets[0], kind, shots * 2.399)
-			check(zone == (&"critical" if critical_shot else &"general"), "compare speeds round %d: %s shot reported '%s'" % [rounds + 1, kind, zone])
+			check(zone == (&"critical" if critical_shot else &"general"), "calibration round %d: %s shot reported '%s'" % [rounds + 1, kind, zone])
 			if zone != &"":
 				counts[zone] += 1
 			shots += 1
 			await settle(2)
-		check(shots == Benchmark.TARGET_COUNT, "compare speeds round %d: every trigger pull on a target was a hit" % (rounds + 1))
-		expected_rounds.append({"critical": counts[&"critical"], "general": counts[&"general"]})
+		check(shots == total, "calibration round %d: every trigger pull on a target was a hit (%d of %d)" % [rounds + 1, shots, total])
+		if not warmup:
+			expected_rounds.append({"critical": counts[&"critical"], "general": counts[&"general"]})
 		rounds += 1
-		await settle()
-	check(flow._phase == Flow.Phase.RESULTS, "compare speeds: flow reaches results")
-	check(flow._search_results.size() == expected_rounds.size() and rounds == 3, "compare speeds: three rounds measured")
+	check(flow._phase == Flow.Phase.RESULTS, "calibration: flow reaches results")
+	check(flow._search_results.size() == expected_rounds.size() and rounds >= 8, "calibration: every scored round measured (%d)" % flow._search_results.size())
 	for i in range(mini(flow._search_results.size(), expected_rounds.size())):
 		var result: Dictionary = flow._search_results[i]
-		check(result.has("critical_hits") and result.has("general_hits"), "compare speeds: round result keeps both hit counts")
-		check(int(result.get("critical_hits", -1)) == expected_rounds[i].critical and int(result.get("general_hits", -1)) == expected_rounds[i].general, "compare speeds: round %d counts %d/%d, expected %d/%d" % [i + 1, int(result.get("critical_hits", -1)), int(result.get("general_hits", -1)), expected_rounds[i].critical, expected_rounds[i].general])
-		check(int(result.get("critical_hits", 0)) + int(result.get("general_hits", 0)) == int(result.hits), "compare speeds: areas add up to the round's hits")
+		check(result.has("critical_hits") and result.has("general_hits"), "calibration: round result keeps both hit counts")
+		check(int(result.get("critical_hits", -1)) == expected_rounds[i].critical and int(result.get("general_hits", -1)) == expected_rounds[i].general, "calibration: round %d counts %d/%d, expected %d/%d" % [i + 1, int(result.get("critical_hits", -1)), int(result.get("general_hits", -1)), expected_rounds[i].critical, expected_rounds[i].general])
+		check(int(result.get("critical_hits", 0)) + int(result.get("general_hits", 0)) == int(result.hits), "calibration: areas add up to the round's hits")
+	# The rounds table keeps the two areas apart for every round
+	var grid: GridContainer = flow._body.find_children("*", "GridContainer", true, false).back()
 	var cells := []
-	for grid in flow._body.find_children("*", "GridContainer", true, false):
-		for cell in grid.get_children():
-			cells.append(cell.text)
-	check(cells.has("Critical") and cells.has("General"), "compare speeds: results table has separate Critical and General columns")
-	check(cells.size() == 6 * (rounds + 1), "compare speeds: one six-column row per round under the header")
-	var export_button: Button = flow._body.find_children("*", "Button", true, false).filter(func(b): return b.text == "Export results").front()
-	export_button.pressed.emit()
+	for cell in grid.get_children():
+		cells.append(cell.text)
+	check(cells.has("Critical / General"), "calibration: rounds table has a Critical / General column")
+	var column: int = cells.find("Critical / General")
+	for i in range(mini(expected_rounds.size(), cells.size() / grid.columns - 1)):
+		check(cells[(i + 1) * grid.columns + column] == "%d / %d" % [expected_rounds[i].critical, expected_rounds[i].general], "calibration: round %d shows its critical and general hits" % (i + 1))
+	# Export is off every screen for now; its logic is kept
+	flow._export_results()
 	var receipts: Array = flow._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Exported "))
-	check(not receipts.is_empty(), "compare speeds: results export")
+	check(not receipts.is_empty(), "calibration: results export")
 	if not receipts.is_empty():
 		var folder: String = receipts[0].text.get_slice(" to ", 1).strip_edges()
 		var exported = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("sensitivity.json")))
-		check(exported is Dictionary and exported.comparison.rounds.size() == expected_rounds.size(), "compare speeds: export has every round")
+		check(exported is Dictionary and exported.calibration.search.size() == expected_rounds.size(), "calibration: export has every round")
 		if exported is Dictionary:
-			for i in range(mini(exported.comparison.rounds.size(), expected_rounds.size())):
-				var row: Dictionary = exported.comparison.rounds[i]
-				check(int(row.get("critical_hits", -1)) == expected_rounds[i].critical and int(row.get("general_hits", -1)) == expected_rounds[i].general, "compare speeds: exported round %d keeps both hit counts" % (i + 1))
+			for i in range(mini(exported.calibration.search.size(), expected_rounds.size())):
+				var row: Dictionary = exported.calibration.search[i]
+				check(int(row.get("critical_hits", -1)) == expected_rounds[i].critical and int(row.get("general_hits", -1)) == expected_rounds[i].general, "calibration: exported round %d keeps both hit counts" % (i + 1))
 	flow._clear_round()
 	flow.queue_free()
 	await settle()

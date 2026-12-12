@@ -1,7 +1,17 @@
 extends Node3D
 ## Unscored range. Edits preview on this player until a successful save.
+## The calibrations open it inside their own scene ("Fine-tune"), often with
+## their suggestion as a draft; otherwise it starts from the saved settings.
+## The bar at the bottom always offers Apply and Cancel.
+signal closed(saved: bool) ## Embedded only: the player applied or cancelled
+
 const DPAD_SPEED_STEP := 15.0
-const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
+const Sensitivity = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+
+## Set by the sensitivity calibration before opening this scene:
+## {"rates": Vector2, "curve": String, "vertical_curve": String,
+## "profile": Dictionary}. Used once.
+static var draft: Dictionary = {}
 
 @onready var look = %ControllerLook
 @onready var plot = %ResponsePlot
@@ -10,8 +20,19 @@ var player: PlayerManager
 var _previous_scenario: Dictionary
 var _starting_rates: Vector2
 var _starting_curve: String
+var _starting_vertical_curve: String
 var _return_focus: Control
 var _comparing_saved := false
+## Calibration evidence saved along with the draft, if it came from one
+var _draft_profile: Dictionary = {}
+var _draft_rates := Vector2.ZERO
+var _draft_curves: Array[String] = []
+## Set before adding to the tree when a calibration opens the range inside
+## its own scene: leaving emits [signal closed] instead of going to the menu
+var embedded := false
+## What Cancel returns to when nothing changed ("Back to results", ...)
+var back_text := "Back"
+var _saved := false
 
 func _ready() -> void:
 	_previous_scenario = Global.current_scenario
@@ -22,11 +43,17 @@ func _ready() -> void:
 	player.controller_only = true
 	_starting_rates = look.rates()
 	_starting_curve = look.curve()
+	_starting_vertical_curve = look.vertical_curve()
+	if not draft.is_empty():
+		_draft_rates = draft.get("rates", _starting_rates)
+		_draft_curves = [Sensitivity.resolve_curve(draft.get("curve", _starting_curve)),
+			Sensitivity.resolve_curve(draft.get("vertical_curve", draft.get("curve", _starting_vertical_curve)))]
+		_draft_profile = draft.get("profile", {})
+		look.set_values(_draft_rates, _draft_curves[0], _draft_curves[1])
+		draft = {}
 	look.changed.connect(_preview)
-	_preview(look.rates(), look.curve())
+	_preview(look.rates(), look.curve(), look.vertical_curve())
 	%Save.pressed.connect(_save)
-	%ExportLook.pressed.connect(_export_look)
-	%ExportSaved.pressed.connect(_export_look)
 	%Discard.pressed.connect(_request_exit)
 	%KeepTuning.pressed.connect(_resume_tuning)
 	%Finish.pressed.connect(_back)
@@ -54,27 +81,41 @@ func _on_device_changed(_device: int, _connected: bool) -> void:
 	if not Input.get_connected_joypads().has(player.controller_device):
 		_select_device()
 
-func _preview(rates: Vector2, curve: String) -> void:
+func _preview(rates: Vector2, curve: String, vertical_curve: String = "") -> void:
+	if vertical_curve.is_empty():
+		vertical_curve = curve
 	var changed := _has_edits()
 	_comparing_saved = _comparing_saved and changed
 	player.preview_rates = SaveManager.get_controller_rates() if _comparing_saved else rates
 	player.preview_curve = _starting_curve if _comparing_saved else curve
-	%Hint.text = "Move the right stick. At 50%% travel, you get %d%% of full turn speed." % (50 if player.preview_curve == SaveManager.Sensitivity.LINEAR else 25)
-	%CompareBar.visible = changed and not %Confirmation.visible
+	player.preview_vertical_curve = _starting_vertical_curve if _comparing_saved else vertical_curve
+	%Hint.text = "Move the right stick. At 50%% travel: %d%% of full speed left/right, %d%% up/down. Green: left/right • Blue: up/down" % [
+		roundi(100.0 * Sensitivity.ResponseCurve.evaluate(player.preview_curve, 0.5)),
+		roundi(100.0 * Sensitivity.ResponseCurve.evaluate(player.preview_vertical_curve, 0.5))]
+	%CompareBar.visible = not %Confirmation.visible
+	# The saved curves stay visible underneath while previewing others
+	plot.reference = _starting_curve if player.preview_curve != _starting_curve else ""
+	plot.vertical_reference = _starting_vertical_curve if player.preview_vertical_curve != _starting_vertical_curve else ""
+	plot.queue_redraw()
 	var active := player.preview_rates
-	%ActiveLook.text = "%s   ·   %.1f°/s left/right   ·   %.1f°/s up/down   ·   %s" % [
-		"Saved" if _comparing_saved else "Preview", active.x, active.y, player.preview_curve.capitalize()]
-	%CompareHelp.text = "Release X / □ to return to your preview" if _comparing_saved else "Hold X / □ to feel your saved settings"
-	%Save.disabled = _comparing_saved
-	%ExportLook.disabled = _comparing_saved
-	%ExportLook.text = "Export preview (Y)" if changed else "Export saved (Y)"
-	%Save.text = "Save (A / ×)" if changed else "Done (A / ×)"
-	%Discard.text = "Discard… (B / ○)" if changed else "Back (B / ○)"
+	%ActiveLook.text = "%s   ·   %.1f°/s left/right (%s)   ·   %.1f°/s up/down (%s)" % [
+		"Saved" if _comparing_saved else ("Suggested" if _is_untouched_draft() else "Preview"),
+		active.x, Sensitivity.curve_name(player.preview_curve), active.y, Sensitivity.curve_name(player.preview_vertical_curve)]
+	if _comparing_saved:
+		%CompareHelp.text = "Release X / □ to return to your preview"
+	elif changed:
+		%CompareHelp.text = "Hold X / □ to feel your saved settings"
+	else:
+		%CompareHelp.text = "These are your saved settings. Change one, then hold X / □ to compare."
+	%Save.disabled = _comparing_saved or not changed
+	%Save.text = "Apply (A / ×)"
+	# An untouched suggestion isn't the player's edit: leaving needs no prompt
+	%Discard.text = "Cancel (B / ○)" if changed and not _is_untouched_draft() else "%s (B / ○)" % back_text
 
 func _compare_saved(held: bool) -> void:
 	if held != _comparing_saved:
 		_comparing_saved = held
-		_preview(look.rates(), look.curve())
+		_preview(look.rates(), look.curve(), look.vertical_curve())
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _comparing_saved:
@@ -86,9 +127,10 @@ func _process(_delta: float) -> void:
 	var stick := Vector2.ZERO
 	if player.controller_device >= 0:
 		stick = player._get_controller_look()
-	var output := SaveManager.Sensitivity.response(stick, player.preview_curve)
-	plot.update_sample(player.preview_curve, stick.length())
-	%Reading.text = "Stick travel %.0f%%   →   Turn speed %.0f%%" % [stick.length() * 100.0, output.length() * 100.0]
+	var output := Sensitivity.response(stick, player.preview_curve, player.preview_vertical_curve)
+	plot.update_axes(player.preview_curve, player.preview_vertical_curve, stick)
+	%Reading.text = "Left/right: stick %.0f%% → speed %.0f%%   •   Up/down: stick %.0f%% → speed %.0f%%" % [
+		absf(stick.x) * 100.0, absf(output.x) * 100.0, absf(stick.y) * 100.0, absf(output.y) * 100.0]
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player):
@@ -119,7 +161,7 @@ func _input(event: InputEvent) -> void:
 			return
 		player.controller_device = event.device
 		_update_device_label()
-	var rows := [look.yaw_slider, look.pitch_slider, look.curve_button]
+	var rows := [look.yaw_slider, look.pitch_slider, look.curve_button, look.vertical_curve_button]
 	var viewport := get_viewport()
 	var selected := rows.find(viewport.gui_get_focus_owner())
 	match event.button_index:
@@ -130,15 +172,13 @@ func _input(event: InputEvent) -> void:
 			if selected < 0:
 				selected = 0
 				rows[0].grab_focus()
-			if selected == 2:
-				look.curve_button.button_pressed = not look.curve_button.button_pressed
+			if selected >= 2:
+				look.cycle_curve(1 if event.button_index == JOY_BUTTON_DPAD_RIGHT else -1, selected - 2)
 			else:
 				var slider: HSlider = rows[selected]
 				slider.value += DPAD_SPEED_STEP if event.button_index == JOY_BUTTON_DPAD_RIGHT else -DPAD_SPEED_STEP
 		JOY_BUTTON_A:
 			_save()
-		JOY_BUTTON_Y:
-			_export_look()
 		JOY_BUTTON_B, JOY_BUTTON_BACK:
 			_request_exit()
 		_:
@@ -146,39 +186,42 @@ func _input(event: InputEvent) -> void:
 	viewport.set_input_as_handled()
 
 func _has_edits() -> bool:
-	return look.rates() != _starting_rates or look.curve() != _starting_curve
+	return look.rates() != _starting_rates or look.curve() != _starting_curve or look.vertical_curve() != _starting_vertical_curve
+
+## Still exactly the calibration's suggestion
+func _is_untouched_draft() -> bool:
+	return not _draft_curves.is_empty() and look.rates() == _draft_rates \
+		and look.curve() == _draft_curves[0] and look.vertical_curve() == _draft_curves[1]
 
 func _save() -> void:
 	if _comparing_saved:
 		return
 	if not _has_edits():
-		_back()
 		return
-	var err := SaveManager.save_controller_look(look.rates(), look.curve())
+	var profile := {}
+	if not _draft_profile.is_empty():
+		# Keep the calibration's evidence, noting whether it was adjusted here
+		profile = _draft_profile.duplicate(true)
+		profile["fine_tuned"] = not _is_untouched_draft()
+		profile["saved_speed"] = look.rates().x
+		profile["saved_vertical_speed"] = look.rates().y
+		profile["saved_curve"] = look.curve()
+		profile["saved_vertical_curve"] = look.vertical_curve()
+	var err := SaveManager.save_controller_look(look.rates(), look.curve(), profile, look.vertical_curve())
 	if err == OK:
-		_show_confirmation(true)
+		_saved = true
+		if embedded:
+			_back()
+		else:
+			_show_confirmation(true)
 	else:
 		%Device.text = "Could not save (%s). Your adjustments are still here." % error_string(err)
 
 func _request_exit() -> void:
-	if _has_edits():
+	if _has_edits() and not _is_untouched_draft():
 		_show_confirmation(false)
 	else:
 		_back()
-
-func _export_look() -> void:
-	if _comparing_saved:
-		return
-	var saved: bool = %Confirmation.visible or not _has_edits()
-	# A slider displays tenths. Preserve the original precision of a saved comparison.
-	var rates: Vector2 = SaveManager.get_controller_rates() if saved else look.rates()
-	var curve: String = SaveManager.get_controller_curve() if saved else look.curve()
-	var report := SensitivityExport.report(rates, curve, "saved" if saved else "preview")
-	var message := SensitivityExport.export_and_reveal(report)
-	if %Confirmation.visible:
-		%ConfirmationMessage.text = message
-	else:
-		%Device.text = message
 
 func _show_confirmation(saved: bool) -> void:
 	_compare_saved(false)
@@ -187,11 +230,10 @@ func _show_confirmation(saved: bool) -> void:
 	var rates: Vector2 = look.rates()
 	%SummaryYaw.text = "%.1f°/s" % rates.x
 	%SummaryPitch.text = "%.1f°/s" % rates.y
-	%SummaryCurve.text = look.curve().capitalize()
+	%SummaryCurve.text = "%s left/right • %s up/down" % [Sensitivity.curve_name(look.curve()), Sensitivity.curve_name(look.vertical_curve())]
 	%ConfirmationTitle.text = "Sensitivity saved" if saved else "Discard your changes?"
 	%ConfirmationMessage.text = "Play now uses these settings." if saved else "These edits are still in preview."
 	%KeepTuning.visible = not saved
-	%ExportSaved.visible = saved
 	%Finish.text = "Done" if saved else "Discard changes"
 	practice_range.process_mode = Node.PROCESS_MODE_DISABLED
 	$HUD/Panel.hide()
@@ -204,7 +246,7 @@ func _show_confirmation(saved: bool) -> void:
 
 func _resume_tuning() -> void:
 	%Confirmation.hide()
-	_preview(look.rates(), look.curve())
+	_preview(look.rates(), look.curve(), look.vertical_curve())
 	practice_range.process_mode = Node.PROCESS_MODE_INHERIT
 	$HUD/Panel.show()
 	$HUD/Crosshair.show()
@@ -234,9 +276,7 @@ func _confirmation_input(event: InputEvent) -> void:
 		return
 	match event.button_index:
 		JOY_BUTTON_A:
-			if saved and %ExportSaved.has_focus():
-				_export_look()
-			elif saved or %Finish.has_focus():
+			if saved or %Finish.has_focus():
 				_back()
 			else:
 				_resume_tuning()
@@ -245,17 +285,14 @@ func _confirmation_input(event: InputEvent) -> void:
 				_back()
 			else:
 				_resume_tuning()
-		JOY_BUTTON_Y:
-			if saved:
-				_export_look()
 		JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT:
-			if event.button_index == JOY_BUTTON_DPAD_LEFT:
-				if saved:
-					%ExportSaved.grab_focus()
-				else:
-					%KeepTuning.grab_focus()
+			if event.button_index == JOY_BUTTON_DPAD_LEFT and not saved:
+				%KeepTuning.grab_focus()
 			else:
 				%Finish.grab_focus()
 
 func _back() -> void:
+	if embedded:
+		closed.emit(_saved)
+		return
 	get_tree().change_scene_to_file(Global.MAIN_MENU_PATH)

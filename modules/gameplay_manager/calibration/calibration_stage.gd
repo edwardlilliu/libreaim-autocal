@@ -10,6 +10,13 @@ enum Zone {
 	CENTER, ## Close to the crosshair
 }
 
+## Which way targets lie from the crosshair
+enum Direction {
+	ANY, ## Anywhere in the zone
+	VERTICAL, ## Straight above or below the crosshair (in a narrow strip)
+	HORIZONTAL, ## Straight left or right of the crosshair (in a narrow strip)
+}
+
 ## Name shown to the player
 @export var title: String = "Stage"
 ## Where on screen this stage's targets spawn
@@ -24,3 +31,10 @@ enum Zone {
 ## of the screen height (0 = no minimum). Measured on screen at the moment the
 ## new target spawns.
 @export_range(0.0, 1.0, 0.01) var min_distance_from_last: float = 0.0
+## Which way targets lie from the crosshair (see [enum Direction])
+@export var direction: Direction = Direction.ANY
+## Turn stages: each target is placed out of view, between these two angles
+## (degrees, x to y) to the left or right of where the player is looking, at a
+## varied height and within the spawner's turn arena. The zone and direction
+## are ignored. (0, 0) = an on-screen stage.
+@export var turn_angle: Vector2 = Vector2.ZERO

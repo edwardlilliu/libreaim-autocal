@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Godot import failed.' }
     foreach ($phase in @('calibration', 'reload')) {
         $testLog = Join-Path $testDataRoot "sensitivity-$phase.log"
-        $engineArgs = @('--headless', '--path', $repoRoot, '--script', 'res://tests/sensitivity_calibration_test.gd', '--quit-after', '1000', '--log-file', $testLog)
+        $engineArgs = @('--headless', '--path', $repoRoot, '--script', 'res://tests/sensitivity_calibration_test.gd', '--quit-after', '100000', '--log-file', $testLog)
         $summary = 'SENSITIVITY TESTS'
         if ($phase -eq 'reload') {
             $engineArgs += @('--', '--verify-reload')
