@@ -5,6 +5,10 @@ signal changed(rates: Vector2, curve: String, vertical_curve: String)
 
 const Sensitivity = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 
+# The sliders display tenths, but a calibrated speed can be more precise.
+var _loaded_rates: Vector2
+var _loaded_positions: Vector2
+
 @onready var yaw_slider: HSlider = %ControllerSpeed
 @onready var pitch_slider: HSlider = %VerticalSpeed
 @onready var curve_button: Button = %Curve
@@ -26,7 +30,10 @@ func _ready() -> void:
 	set_values(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), SaveManager.get_controller_vertical_curve())
 
 func rates() -> Vector2:
-	return Vector2(yaw_slider.value, pitch_slider.value)
+	var positions := Vector2(yaw_slider.value, pitch_slider.value)
+	return Vector2(
+		_loaded_rates.x if positions.x == _loaded_positions.x else positions.x,
+		_loaded_rates.y if positions.y == _loaded_positions.y else positions.y)
 
 ## Left/right: "linear", "precision" or a custom point list
 func curve() -> String:
@@ -64,6 +71,8 @@ func set_values(speeds: Vector2, shape: String, vertical_shape: String = "") -> 
 	_set_curve_no_signal(Sensitivity.resolve_curve(shape), 0)
 	_set_curve_no_signal(Sensitivity.resolve_curve(shape if vertical_shape.is_empty() else vertical_shape), 1)
 	_refresh_labels()
+	_loaded_rates = speeds
+	_loaded_positions = Vector2(yaw_slider.value, pitch_slider.value)
 
 func _set_curve_no_signal(shape: String, axis: int) -> void:
 	_curves[axis] = shape

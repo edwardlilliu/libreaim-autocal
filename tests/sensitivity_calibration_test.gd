@@ -34,7 +34,79 @@ func read_export(message: String) -> Dictionary:
 	check(FileAccess.file_exists(json_path), "the export receipt points to a saved report")
 	if not FileAccess.file_exists(json_path):
 		return {}
-	return JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	var report: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	check(FileAccess.file_exists(path.path_join("LibreAim-Right-Stick.xml")), "the DS4Windows fallback is still available")
+	var curves := read_padforge(path)
+	var horizontal: String = report.settings.response_curve
+	var vertical: String = report.settings.get("vertical_response_curve", horizontal)
+	check_curve(curves.get("RightThumbAxisX", ""), horizontal, report.settings.get("curve_points", ""))
+	check_curve(curves.get("RightThumbAxisY", ""), vertical, report.settings.get("vertical_curve_points", ""))
+	return report
+
+func check_curve(points: String, mode: String, custom: String) -> void:
+	match mode:
+		"linear":
+			check(points == "0,0;1,1", "Linear passes input through")
+		"precision":
+			check("0.5,0.25" in points, "Precision gives quarter output at half travel")
+		_:
+			check(not points.is_empty() and points == custom, "PadForge preserves the calibrated axis")
+
+func read_padforge(folder: String) -> Dictionary:
+	var archive := ZIPReader.new()
+	var err := archive.open(folder.path_join("LibreAim-Right-Stick.pfprofile"))
+	check(err == OK, "the native PadForge profile is a readable ZIP")
+	if err != OK:
+		return {}
+	check(archive.get_files() == PackedStringArray(["profile.xml"]), "only the portable profile is bundled")
+	var data := archive.read_file("profile.xml")
+	archive.close()
+	var xml := XMLParser.new()
+	if xml.open_buffer(data) != OK:
+		check(false, "profile.xml is readable")
+		return {}
+	var curves := {}
+	var mappings := {}
+	var target := ""
+	var elements: Array[String] = []
+	err = xml.read()
+	while err == OK:
+		if xml.get_node_type() == XMLParser.NODE_ELEMENT:
+			var tag := xml.get_node_name()
+			elements.append(tag)
+			match tag:
+				"MappingSet":
+					check(xml.get_named_attribute_value_safe("Authoritative") == "true", "PadForge won't add duplicate mappings")
+					for pair in xml.get_named_attribute_value_safe("WorkshopCurves").split("|"):
+						curves[pair.get_slice("=", 0)] = pair.get_slice("=", 1)
+				"Row":
+					target = xml.get_named_attribute_value_safe("Target")
+				"Source":
+					mappings[target] = xml.get_named_attribute_value_safe("Descriptor")
+		err = xml.read()
+	check(err == ERR_FILE_EOF and elements.slice(0, 4) == ["ProfileData", "Name", "ProfileSlotMappingSets", "MappingSet"], "PadForge ProfileData contains the mapping set")
+	check(curves.size() == 2 and mappings.size() == 21, "all gamepad controls are mapped with only two response curves")
+	check(mappings.get("RightThumbAxisX") == "Gamepad RightStickX" and mappings.get("RightThumbAxisY") == "Gamepad RightStickY", "right stick still aims")
+	check(mappings.get("LeftThumbAxisX") == "Gamepad LeftStickX" and mappings.get("LeftThumbAxisY") == "Gamepad LeftStickY" and mappings.get("RightTrigger") == "Gamepad RightTrigger", "movement and fire pass through")
+	return curves
+
+func verify_padforge_bundle() -> void:
+	var report := SensitivityExport.report(Vector2(150, 90), "linear", "preview")
+	report.settings.merge({
+		"response_curve": "custom", "curve_points": "0,0;0.5,0.3;1,1",
+		"vertical_response_curve": "custom", "vertical_curve_points": "0,0;0.5,0.7;1,1",
+	}, true)
+	var folder := "user://profile-tests"
+	var receipt := SensitivityExport.write_bundle(report, folder)
+	check(receipt.error == OK, "separate horizontal and vertical curves can be exported")
+	if receipt.error != OK:
+		return
+	var curves := read_padforge(receipt.path)
+	check(curves.get("RightThumbAxisX") == report.settings.curve_points and curves.get("RightThumbAxisY") == report.settings.vertical_curve_points, "the native profile preserves distinct axis points")
+	var before := DirAccess.get_directories_at(folder)
+	report.settings.curve_points = "0,0;1,1|LeftTrigger=0,0;1,1"
+	check(SensitivityExport.write_bundle(report, folder).error != OK, "invalid curve data fails the export")
+	check(DirAccess.get_directories_at(folder) == before, "a failed native export leaves no partial bundle and preserves previous results")
 
 func set_axis(device: int, axis: JoyAxis, strength: float) -> void:
 	var motion := InputEventJoypadMotion.new()
@@ -55,6 +127,7 @@ func quarter_second_turn(player, device: int, strength: float = 1.0, axis: JoyAx
 	return -degrees
 
 func run() -> void:
+	verify_padforge_bundle()
 	Flow = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
 	var original := measurement(100, 6)
 	var faster := measurement(120, 5)
@@ -255,6 +328,19 @@ func run() -> void:
 	change_scene_to_file(global.MAIN_MENU_PATH)
 	await settle()
 	var selection = current_scene.get_node("RightControl/SelectCalibration")
+	current_scene._on_auto_calibrate_pressed()
+	selection._select_calibration("sensitivity")
+	await settle()
+	var export_saved: Button = selection.get_node("%ExportPadForge")
+	check(export_saved.is_visible_in_tree(), "saved profile export is available without starting a new session")
+	export_saved.pressed.emit()
+	var menu_report := read_export(selection.get_node("%ExportStatus").text)
+	check(menu_report.settings_source == "saved" and menu_report.settings.yaw_deg_per_s == saves.get_controller_rates().x, "the menu exports saved settings")
+	current_scene._on_settings_pressed()
+	current_scene._on_auto_calibrate_pressed()
+	check(not selection.get_node("%ExportStatus").visible, "returning from Settings clears the previous export receipt")
+	selection._select_calibration("deadzone")
+	check(not export_saved.visible and not selection.get_node("%ExportStatus").visible, "other calibration modes keep their own actions")
 	selection._select_calibration("sensitivity")
 	selection._start_calibration()
 	await settle()
@@ -313,6 +399,10 @@ func verify_live_tuning(saves, global) -> void:
 	# Godot's default menu arrows listen to stick 0. Aiming with that same
 	# device must never nudge the focused slider.
 	live.player.controller_device = 0
+	live.get_node("%Discard").grab_focus()
+	pad_button(0, JOY_BUTTON_DPAD_UP)
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	check(look.yaw_slider.has_focus(), "D-pad up from the action buttons reaches the last tuning row and down wraps to the first")
 	look.yaw_slider.grab_focus()
 	var old_rates: Vector2 = saves.get_controller_rates()
 	look.yaw_slider.value = 180
@@ -475,6 +565,9 @@ func verify_reload() -> void:
 	set_axis(12, JOY_AXIS_RIGHT_Y, 0.0)
 	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
 	check(player._get_movement_input().is_equal_approx(Vector2.UP), "left stick moves forward")
+	set_axis(12, JOY_AXIS_RIGHT_X, 1.0)
+	check(player._get_controller_look().is_equal_approx(Vector2.RIGHT) and player._get_movement_input().is_equal_approx(Vector2.UP), "the right stick can aim independently while the left stick moves")
+	set_axis(12, JOY_AXIS_RIGHT_X, 0.0)
 	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
@@ -492,6 +585,14 @@ func verify_reload() -> void:
 		saves.settings.load_data()
 		check(saves.settings.get_data("controls", "controller_sensitivity") == 60.0, "manual Controls value survives reload")
 		check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "manual change clears superseded recommendation metadata")
+		var calibrated := Vector2(119.9375, 62.0625)
+		saves.save_controller_look(calibrated, "linear")
+		var look = controls.get_parent()
+		check(look.rates() == calibrated, "the sliders preserve calibration precision beyond the displayed tenths")
+		controls.value = 150.0
+		check(saves.get_controller_rates() == Vector2(150.0, calibrated.y), "editing horizontal speed leaves the saved vertical speed exact")
+		look.pitch_slider.value = 80.0
+		check(saves.get_controller_rates() == Vector2(150.0, 80.0), "both sliders still save deliberate edits")
 	global.current_scenario = global.scenarios["tracking"]
 	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
 	await settle()

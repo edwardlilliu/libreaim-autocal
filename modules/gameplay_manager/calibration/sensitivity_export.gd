@@ -1,7 +1,6 @@
 extends RefCounted
-## One portable measurement record and one DS4Windows profile for PadForge.
-## Not used by any screen at the moment (export is moving elsewhere); kept so
-## it can be wired up again.
+## Export the saved right-stick curves as a native PadForge profile,
+## a portable JSON record and a DS4Windows fallback.
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 const ResponseCurve = preload("res://modules/gameplay_manager/calibration/response_curve.gd")
 
@@ -105,7 +104,10 @@ static func padforge_xml(settings: Dictionary) -> String:
 		+ '  <RSOutputCurveMode>%s</RSOutputCurveMode>\n' % mode
 		+ '</DS4Windows>\n')
 
+## Publish the native PadForge profile alongside the JSON and legacy XML only
+## when all three writes succeed.
 static func write_bundle(record: Dictionary, export_root: String = "user://exports") -> Dictionary:
+	const PadForgeProfile = preload("res://modules/gameplay_manager/calibration/padforge_profile.gd")
 	var err := DirAccess.make_dir_recursive_absolute(export_root)
 	if err != OK:
 		return {"error": err}
@@ -134,9 +136,11 @@ static func write_bundle(record: Dictionary, export_root: String = "user://expor
 		if err != OK:
 			break
 	if err == OK:
+		err = PadForgeProfile.write(staging.path_join(PadForgeProfile.FILENAME), record.settings)
+	if err == OK:
 		err = DirAccess.rename_absolute(staging, target)
 	if err != OK:
-		for filename: String in files:
+		for filename: String in files.keys() + [PadForgeProfile.FILENAME]:
 			var path := staging.path_join(filename)
 			if FileAccess.file_exists(path):
 				DirAccess.remove_absolute(path)
@@ -150,4 +154,4 @@ static func export_and_reveal(record: Dictionary) -> String:
 		return "Could not export (%s). You can retry." % error_string(receipt.error)
 	if DisplayServer.get_name() != "headless":
 		OS.shell_open(receipt.path)
-	return "Exported sensitivity.json and the PadForge XML to %s" % receipt.path
+	return "Exported PadForge (.pfprofile), JSON and XML to %s" % receipt.path

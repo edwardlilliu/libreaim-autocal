@@ -175,14 +175,17 @@ Use the D-pad up/down to pick a setting and left/right to change it, or the mous
 
 Opened from results, the range starts from the suggestion and labels it **Suggested** until you change something. Saving keeps the calibration's measurements, noting whether you adjusted them. The same controls are in **Settings → Controls**, where edits save immediately.
 
-## Exporting (not on any screen for now)
+## Exporting saved settings
 
-The export buttons are gone while exporting moves elsewhere. The code stays in `sensitivity_export.gd`, and both calibrations keep `_export_results`. An export writes a dated folder under `user://exports/` with two files:
+Apply your calibration or manual edits first. **Auto Calibrate → Controller Sensitivity → Export saved to PadForge** writes three files to a new dated folder under `user://exports/`.
 
-- **sensitivity.json** (schema version 3). It has both speeds and both curves, including PadForge point lists per axis (`curve_points`, `vertical_curve_points`). A calibration export adds its profile and every round's frame samples.
+- **LibreAim-Right-Stick.pfprofile** is the native PadForge profile. It preserves separate horizontal and vertical right-stick curves.
+- **sensitivity.json** (schema version 3) records both speeds and both curves, including PadForge point lists per axis (`curve_points`, `vertical_curve_points`).
 - **LibreAim-Right-Stick.xml**, for PadForge's DS4Windows importer. Its built-in curve modes hold one Linear or quadratic curve, so custom or per-axis setups are approximated, with a comment pointing to the exact points.
 
 ## Verification
+
+For a [native PadForge export](../readme.md#export-to-padforge), choose **Export saved to PadForge** under **Auto Calibrate → Controller Sensitivity**. Check that the new folder contains **LibreAim-Right-Stick.pfprofile** alongside the JSON and XML. Import the `.pfprofile` into PadForge, assign a controller and check both aim axes at half travel. Linear should output about 50% and Precision about 25%. Check that the left stick and triggers still respond normally.
 
 On Windows, from the repository directory:
 

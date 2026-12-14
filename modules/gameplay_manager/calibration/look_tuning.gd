@@ -85,6 +85,7 @@ func _preview(rates: Vector2, curve: String, vertical_curve: String = "") -> voi
 	if vertical_curve.is_empty():
 		vertical_curve = curve
 	var changed := _has_edits()
+	_update_device_label()
 	_comparing_saved = _comparing_saved and changed
 	player.preview_rates = SaveManager.get_controller_rates() if _comparing_saved else rates
 	player.preview_curve = _starting_curve if _comparing_saved else curve
@@ -167,6 +168,8 @@ func _input(event: InputEvent) -> void:
 	match event.button_index:
 		JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN:
 			var step := 1 if event.button_index == JOY_BUTTON_DPAD_DOWN else -1
+			if selected < 0 and step < 0:
+				selected = 0 # Wrap up from the action buttons to the last row.
 			rows[posmod(selected + step, rows.size())].grab_focus()
 		JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT:
 			if selected < 0:
