@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://7yexr00rhc7k"]
 
 [ext_resource type="Texture2D" uid="uid://jp2mruwsa5ft" path="res://assets/images/padfrogeProfile.PNG" id="1_8red7"]
+[ext_resource type="Script" uid="uid://dpryx8gvc6cl" path="res://modules/gameplay_manager/calibration/extra_help.gd" id="1_43vo1"]
 
 [node name="Control" type="Control" unique_id=903210649]
 layout_mode = 3
@@ -11,11 +12,12 @@ offset_right = -720.0
 offset_bottom = -280.0
 grow_horizontal = 2
 grow_vertical = 2
+script = ExtResource("1_43vo1")
 
 [node name="VBoxContainer" type="VBoxContainer" parent="." unique_id=2001780197]
 layout_mode = 0
-offset_right = 1919.0
-offset_bottom = 1094.0
+offset_right = 1400.0
+offset_bottom = 1200.0
 rotation = 0.013422597
 
 [node name="Label" type="Label" parent="VBoxContainer" unique_id=1244735981]
@@ -33,3 +35,10 @@ layout_mode = 2
 size_flags_horizontal = 0
 size_flags_vertical = 0
 texture = ExtResource("1_8red7")
+expand_mode = 3
+
+[node name="Button" type="Button" parent="VBoxContainer" unique_id=605616271]
+layout_mode = 2
+text = "back "
+
+[connection signal="pressed" from="VBoxContainer/Button" to="." method="_on_button_pressed"]

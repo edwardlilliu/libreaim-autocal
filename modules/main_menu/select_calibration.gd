@@ -62,8 +62,8 @@ func _start_calibration() -> void:
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/deadzone_calibration.tscn")
 		return
 	if Global.current_calibration.get("id", "") == "extra_help":
-    	get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/extra_help.tscn")
-    	return
+		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/extra_help.tscn")
+		return
 		
 	# Calibrations that come with a scenario.tscn play exactly like the
 	# scenarios under Play, through the regular gameplay manager
