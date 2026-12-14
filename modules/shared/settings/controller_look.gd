@@ -2,6 +2,10 @@ extends VBoxContainer
 ## Shared look controls for the range, main menu and pause menu.
 signal changed(rates: Vector2, curve: String)
 
+# The sliders display tenths, but a calibrated speed can be more precise.
+var _loaded_rates: Vector2
+var _loaded_positions: Vector2
+
 @onready var yaw_slider: HSlider = %ControllerSpeed
 @onready var pitch_slider: HSlider = %VerticalSpeed
 @onready var curve_button: Button = %Curve
@@ -15,7 +19,10 @@ func _ready() -> void:
 	set_values(SaveManager.get_controller_rates(), SaveManager.get_controller_curve())
 
 func rates() -> Vector2:
-	return Vector2(yaw_slider.value, pitch_slider.value)
+	var positions := Vector2(yaw_slider.value, pitch_slider.value)
+	return Vector2(
+		_loaded_rates.x if positions.x == _loaded_positions.x else positions.x,
+		_loaded_rates.y if positions.y == _loaded_positions.y else positions.y)
 
 func curve() -> String:
 	return SaveManager.Sensitivity.PRECISION if curve_button.button_pressed else SaveManager.Sensitivity.LINEAR
@@ -25,6 +32,8 @@ func set_values(speeds: Vector2, shape: String) -> void:
 	pitch_slider.set_value_no_signal(speeds.y)
 	curve_button.set_pressed_no_signal(shape == SaveManager.Sensitivity.PRECISION)
 	_refresh_labels()
+	_loaded_rates = speeds
+	_loaded_positions = Vector2(yaw_slider.value, pitch_slider.value)
 
 func _on_curve_toggled(_pressed: bool) -> void:
 	_refresh_labels()

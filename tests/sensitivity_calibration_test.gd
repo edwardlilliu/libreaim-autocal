@@ -311,6 +311,9 @@ func run() -> void:
 	export_saved.pressed.emit()
 	var menu_report := read_export(selection.get_node("%ExportStatus").text)
 	check(menu_report.settings_source == "saved" and menu_report.settings.yaw_deg_per_s == saves.get_controller_rates().x, "the menu exports saved settings")
+	current_scene._on_settings_pressed()
+	current_scene._on_auto_calibrate_pressed()
+	check(not selection.get_node("%ExportStatus").visible, "returning from Settings clears the previous export receipt")
 	selection._select_calibration("deadzone")
 	check(not export_saved.visible and not selection.get_node("%ExportStatus").visible, "other calibration modes keep their own actions")
 	selection._select_calibration("sensitivity")
@@ -366,6 +369,10 @@ func verify_live_tuning(saves, global) -> void:
 	# Godot's default menu arrows listen to stick 0. Aiming with that same
 	# device must never nudge the focused slider.
 	live.player.controller_device = 0
+	live.get_node("%Discard").grab_focus()
+	pad_button(0, JOY_BUTTON_DPAD_UP)
+	pad_button(0, JOY_BUTTON_DPAD_DOWN)
+	check(look.yaw_slider.has_focus(), "D-pad up from the action buttons reaches the last tuning row and down wraps to the first")
 	look.yaw_slider.grab_focus()
 	var old_rates: Vector2 = saves.get_controller_rates()
 	look.yaw_slider.value = 180
@@ -487,6 +494,7 @@ func verify_live_tuning(saves, global) -> void:
 	var preview := read_export(live.get_node("%Device").text)
 	check(preview.settings_source == "preview" and preview.settings.yaw_deg_per_s == 135 and saves.get_controller_rates().x == 120, "exporting the preview leaves saved settings intact")
 	live.look.yaw_slider.value = 120
+	check(not live.get_node("%Device").text.begins_with("Exported "), "editing a preview clears the previous export receipt")
 	press_escape()
 	await settle()
 	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "restoring all settings makes Back exit without a prompt")
@@ -514,6 +522,9 @@ func verify_reload() -> void:
 	set_axis(12, JOY_AXIS_RIGHT_Y, 0.0)
 	set_axis(12, JOY_AXIS_LEFT_Y, -1.0)
 	check(player._get_movement_input().is_equal_approx(Vector2.UP), "left stick moves forward")
+	set_axis(12, JOY_AXIS_RIGHT_X, 1.0)
+	check(player._get_controller_look().is_equal_approx(Vector2.RIGHT) and player._get_movement_input().is_equal_approx(Vector2.UP), "the right stick can aim independently while the left stick moves")
+	set_axis(12, JOY_AXIS_RIGHT_X, 0.0)
 	set_axis(12, JOY_AXIS_LEFT_Y, 0.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 1.0)
 	set_axis(12, JOY_AXIS_TRIGGER_RIGHT, 0.0)
@@ -531,6 +542,14 @@ func verify_reload() -> void:
 		saves.settings.load_data()
 		check(saves.settings.get_data("controls", "controller_sensitivity") == 60.0, "manual Controls value survives reload")
 		check(saves.settings.get_data("controls", "sensitivity_profile", {}).is_empty(), "manual change clears superseded recommendation metadata")
+		var calibrated := Vector2(119.9375, 62.0625)
+		saves.save_controller_look(calibrated, "linear")
+		var look = controls.get_parent()
+		check(look.rates() == calibrated, "the sliders preserve calibration precision beyond the displayed tenths")
+		controls.value = 150.0
+		check(saves.get_controller_rates() == Vector2(150.0, calibrated.y), "editing horizontal speed leaves the saved vertical speed exact")
+		look.pitch_slider.value = 80.0
+		check(saves.get_controller_rates() == Vector2(150.0, 80.0), "both sliders still save deliberate edits")
 	global.current_scenario = global.scenarios["tracking"]
 	change_scene_to_file(global.GAMEPLAY_MANAGER_PATH)
 	await settle()

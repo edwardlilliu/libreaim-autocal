@@ -6,6 +6,7 @@ const SensitivityExport = preload("res://modules/gameplay_manager/calibration/se
 func _ready() -> void:
 	_add_calibration_buttons()
 	_select_calibration("sensitivity")
+	visibility_changed.connect(%ExportStatus.hide)
 
 func _on_calibrate_pressed() -> void:
 	_start_calibration()
