@@ -97,4 +97,19 @@ icon = SubResource("CompressedTexture2D_r4hpk")
 alignment = 0
 expand_icon = true
 
+[node name="ExportPadForge" type="Button" parent="CurrentCalibration/VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+tooltip_text = "Export the saved right-stick response, camera rates and DS4Windows XML."
+text = "Export saved to PadForge"
+
+[node name="ExportStatus" type="Label" parent="CurrentCalibration/VBoxContainer"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 3
+
 [connection signal="pressed" from="CurrentCalibration/VBoxContainer/Calibrate" to="." method="_on_calibrate_pressed"]
+[connection signal="pressed" from="CurrentCalibration/VBoxContainer/ExportPadForge" to="." method="_on_export_padforge_pressed"]

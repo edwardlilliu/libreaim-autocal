@@ -1,12 +1,23 @@
 extends Control
 ## calibration selection in main menu
 
+const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
+
 func _ready() -> void:
 	_add_calibration_buttons()
 	_select_calibration("sensitivity")
 
 func _on_calibrate_pressed() -> void:
 	_start_calibration()
+
+func _on_export_padforge_pressed() -> void:
+	# The per-axis calibration adds a trailing vertical curve argument.
+	var build_report := SensitivityExport.report
+	if SaveManager.has_method("get_controller_vertical_curve"):
+		build_report = build_report.bind({}, [], SaveManager.call("get_controller_vertical_curve"))
+	var record: Dictionary = build_report.call(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), "saved")
+	%ExportStatus.text = SensitivityExport.export_and_reveal(record)
+	%ExportStatus.show()
 
 ## Adds the calibration mode button list
 func _add_calibration_buttons() -> void:
@@ -36,6 +47,8 @@ func _get_sorted_calibration_ids() -> Array:
 ## Select what calibration mode to run
 func _select_calibration(id: String) -> void:
 	Global.current_calibration = Global.calibrations[id]
+	%ExportPadForge.visible = id == "sensitivity"
+	%ExportStatus.hide()
 	
 	_set_current_calibration_title(id)
 	_set_current_calibration_description(id)

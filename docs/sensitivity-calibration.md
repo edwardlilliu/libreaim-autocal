@@ -56,6 +56,8 @@ Round fields are under `comparison.rounds[]`. Input traces and the seed live und
 
 ## Verification
 
+For a [native PadForge export](../readme.md#export-to-padforge), choose **Export saved to PadForge** under **Auto Calibrate → Controller Sensitivity**. Check that the new folder contains **LibreAim-Right-Stick.pfprofile** alongside the JSON and XML. Import the `.pfprofile` into PadForge, assign a controller and check both aim axes at half travel. Linear should output about 50% and Precision about 25%. Check that the left stick and triggers still respond normally.
+
 On Windows, from the repository directory:
 
 ```powershell

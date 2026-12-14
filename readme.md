@@ -10,6 +10,16 @@ See [the calibration guide](docs/sensitivity-calibration.md) for the selection r
 
 Targets are two spheres, a small **critical** sphere inside a larger **general** sphere; both count as hits, and the end screen and sensitivity results show them as separate scores. See [hit areas](docs/hit-zones.md).
 
+## Export to PadForge
+
+1. In **Auto Calibrate → Controller Sensitivity**, choose **Export saved to PadForge**. To try unsaved edits, choose **Export preview** in the live range. The comparison screen's **Export results** also includes the profile.
+2. Open **Profiles → Get Profiles → Import a File** in PadForge and choose **LibreAim-Right-Stick.pfprofile** from the folder LibreAim opened. Activate the imported profile and assign your gamepad to its Xbox slot.
+3. Check both right-stick curves. At half usable travel, Linear gives 50% output and Precision gives about 25%. PadForge keeps curves you already set on the device. Apply the response curve only once.
+
+The profile name lists horizontal and vertical full-stick speeds in degrees per second. Set those speeds in the destination game. If it uses a slider, time a full-stick 180° turn and compare it with `half_turn_seconds` in the accompanying **sensitivity.json**.
+
+Every export creates a new folder under **User Folder → exports**. **LibreAim-Right-Stick.xml** remains available for the DS4Windows import route. Import just one format. Deadzone values remain in the separate CSV.
+
 ## Controller deadzone calibration
 
 Choose **Auto Calibrate → Controller Deadzones → Calibrate** to measure drift and range on both sticks and calibrate both triggers, with a live view of each. Run it before the sensitivity calibration: the saved profile is used for aiming and movement in Play and in the sensitivity trials. See [the deadzone guide](docs/deadzone-calibration.md).
