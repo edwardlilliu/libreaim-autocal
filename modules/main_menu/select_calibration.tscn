@@ -4,6 +4,13 @@
 [ext_resource type="LabelSettings" uid="uid://lo2b2eogk1jn" path="res://assets/themes/title_label_settings.tres" id="2_g8kwl"]
 [ext_resource type="FontVariation" uid="uid://dqqgwyrbx48ds" path="res://assets/fonts/inter_bold.tres" id="4_7dugb"]
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_thumb"]
+bg_color = Color(0.160784, 0.160784, 0.160784, 1)
+corner_radius_top_left = 24
+corner_radius_top_right = 24
+corner_radius_bottom_right = 24
+corner_radius_bottom_left = 24
+
 [sub_resource type="CompressedTexture2D" id="CompressedTexture2D_r4hpk"]
 load_path = "res://.godot/imported/auto_calibrate.svg-60d107715983bea2081ab3e16d8aceaa.ctex"
 
@@ -72,6 +79,27 @@ vertical_alignment = 1
 custom_minimum_size = Vector2(0, 12)
 layout_mode = 2
 
+[node name="Panel" type="Panel" parent="CurrentCalibration/VBoxContainer"]
+custom_minimum_size = Vector2(0, 200)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_thumb")
+
+[node name="Thumbnail" type="TextureRect" parent="CurrentCalibration/VBoxContainer/Panel"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -100.0
+offset_right = 200.0
+offset_bottom = 100.0
+grow_horizontal = 2
+grow_vertical = 2
+expand_mode = 1
+stretch_mode = 5
+
 [node name="Description" type="Label" parent="CurrentCalibration/VBoxContainer" unique_id=328516456]
 custom_minimum_size = Vector2(100, 0)
 layout_mode = 2
@@ -88,6 +116,7 @@ custom_minimum_size = Vector2(0, 12)
 layout_mode = 2
 
 [node name="Calibrate" type="Button" parent="CurrentCalibration/VBoxContainer" unique_id=1441476764]
+unique_name_in_owner = true
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_fonts/font = ExtResource("4_7dugb")
@@ -97,13 +126,6 @@ icon = SubResource("CompressedTexture2D_r4hpk")
 alignment = 0
 expand_icon = true
 
-[node name="ExportPadForge" type="Button" parent="CurrentCalibration/VBoxContainer"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_default_cursor_shape = 2
-tooltip_text = "Export the saved right-stick response, camera rates and DS4Windows XML."
-text = "Export saved to PadForge"
-
 [node name="ExportStatus" type="Label" parent="CurrentCalibration/VBoxContainer"]
 unique_name_in_owner = true
 visible = false
@@ -112,4 +134,3 @@ theme_override_font_sizes/font_size = 18
 autowrap_mode = 3
 
 [connection signal="pressed" from="CurrentCalibration/VBoxContainer/Calibrate" to="." method="_on_calibrate_pressed"]
-[connection signal="pressed" from="CurrentCalibration/VBoxContainer/ExportPadForge" to="." method="_on_export_padforge_pressed"]

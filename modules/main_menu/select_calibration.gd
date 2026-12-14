@@ -11,7 +11,18 @@ func _ready() -> void:
 func _on_calibrate_pressed() -> void:
 	_start_calibration()
 
-func _on_export_padforge_pressed() -> void:
+## A list entry: calibrations are picked, then started with Calibrate; actions
+## (Export to PadForge, Extra Help) have nothing to set up, so they run at once
+func _on_calibration_button_pressed(id: String) -> void:
+	_select_calibration(id)
+	if _is_action(id):
+		_start_calibration()
+
+func _is_action(id: String) -> bool:
+	return bool(Global.calibrations[id].get("action", false))
+
+## Exports the saved settings, and shows where they went
+func _export_padforge() -> void:
 	var record := SensitivityExport.report(
 		SaveManager.get_controller_rates(), SaveManager.get_controller_curve(),
 		"saved", {}, [], SaveManager.get_controller_vertical_curve())
@@ -28,7 +39,7 @@ func _add_calibration_buttons() -> void:
 		button.set_expand_icon(true)
 		button.name = calibration
 		button.set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT)
-		button.pressed.connect(_select_calibration.bind(button.name))
+		button.pressed.connect(_on_calibration_button_pressed.bind(calibration))
 		calibration_list.add_child(button)
 
 ## Calibration ids sorted by the optional "order" key in their info.cfg
@@ -46,16 +57,23 @@ func _get_sorted_calibration_ids() -> Array:
 ## Select what calibration mode to run
 func _select_calibration(id: String) -> void:
 	Global.current_calibration = Global.calibrations[id]
-	%ExportPadForge.visible = id == "sensitivity"
+	# Actions run when picked, so there's no Calibrate step for them
+	%Calibrate.visible = not _is_action(id)
 	%ExportStatus.hide()
 	
 	_set_current_calibration_title(id)
+	_set_current_calibration_thumbnail(id)
 	_set_current_calibration_description(id)
 
 ## Sets the calibration mode title
 func _set_current_calibration_title(type: String) -> void:
 	var title: Label = $CurrentCalibration/VBoxContainer/Title
 	title.text = Global.calibrations[type].get("title", "No title")
+
+## Shows the calibration's thumbnail, like the Play section's
+func _set_current_calibration_thumbnail(id: String) -> void:
+	var thumbnail: TextureRect = $CurrentCalibration/VBoxContainer/Panel/Thumbnail
+	thumbnail.texture = Global.get_scenario_thumbnail(Global.calibrations[id].path)
 
 ## Sets the calibration mode description
 func _set_current_calibration_description(type: String) -> void:
@@ -76,6 +94,9 @@ func _start_calibration() -> void:
 		return
 	if Global.current_calibration.get("id", "") == "deadzone":
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/deadzone_calibration.tscn")
+		return
+	if Global.current_calibration.get("id", "") == "padforge_export":
+		_export_padforge()
 		return
 	if Global.current_calibration.get("id", "") == "extra_help":
 		get_tree().change_scene_to_file("res://modules/gameplay_manager/calibration/extra_help.tscn")

@@ -23,7 +23,7 @@ const DeadzoneExport = preload("res://modules/gameplay_manager/calibration/deadz
 	$CanvasLayer/Screen/CenterContainer/PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/Button3,
 	$CanvasLayer/Screen/CenterContainer/PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/Button4
 ]
-const SETUP_INTRO := "Calibrates both sticks (drift and range) and both triggers, in about a minute.\nMove the sticks and squeeze the triggers to check the right controller is selected."
+const SETUP_INTRO := "Calibrates both sticks and triggers. About a minute.\nMove a stick to make sure the right controller is selected."
 const STEPS := 4
 const SIDE := {"left": "left", "right": "right", "lt": "left", "rt": "right"}
 
@@ -154,8 +154,8 @@ func _saved_profile_note(guid: String) -> String:
 	if not saved is Dictionary or saved.is_empty() or saved.get("controller_guid", "") != guid:
 		return ""
 	if Benchmark.is_compatible(saved, guid):
-		return "This controller already has a saved profile. A new calibration replaces it only when you save."
-	return "This controller's saved profile is from an older calibration that only measured the right stick, so it is no longer used. Calibrate again to replace it."
+		return "This controller already has a saved profile. It's only replaced if you save a new one."
+	return "This controller's profile is from an older calibration and is no longer used. Calibrate again to replace it."
 
 func _begin_session() -> void:
 	_device = _picker.get_selected_id()
@@ -199,7 +199,7 @@ func _process(delta: float) -> void:
 func _show_rest_ready(error: String = "") -> void:
 	_phase = Phase.SAMPLE_READY
 	_view.focus = []
-	var hint := "Set the controller down, or hold it without touching the sticks or triggers. This measures where each stick and trigger rests and how much it jitters."
+	var hint := "Set the controller down, or hold it without touching the sticks or triggers."
 	if error != "":
 		hint += "\n\n" + error
 	_show_page(_step_title(1, "Hands off"), hint, [["Try again" if error != "" else "Begin", _begin_rest], ["Cancel", _cancel]], false, true)
@@ -220,7 +220,7 @@ func _sample_rest(delta: float) -> void:
 		return
 	_rest_samples.append(_inputs)
 	_progress.value = clampf(_sample_time / Benchmark.REST_SECONDS, 0.0, 1.0) * 100.0
-	_body.text = "Measuring where everything rests. Hands off for %d more seconds." % ceili(maxf(Benchmark.REST_SECONDS - _sample_time, 0.0))
+	_body.text = "Hands off for %d more seconds." % ceili(maxf(Benchmark.REST_SECONDS - _sample_time, 0.0))
 	if _sample_time < Benchmark.REST_SECONDS:
 		return
 	_rest = Benchmark.analyze_rest(_rest_samples)
@@ -244,7 +244,7 @@ func _start_stick(stick: String) -> void:
 	_view.focus = [stick]
 	_view.sticks[stick] = {"sectors": _range_tracker.covered_mask(), "rest_points": points}
 	_show_page(_step_title(_stick_step(), "%s stick range" % stick.capitalize()),
-		"Push the %s stick all the way to the edge and roll it around in slow circles until the ring around it is full." % stick,
+		"Roll the %s stick around its edge in slow circles until the ring fills." % stick,
 		[["Cancel", _cancel]], false, true, true)
 
 func _stick_step() -> int:
@@ -269,13 +269,13 @@ func _start_release() -> void:
 	_show_page(_step_title(_stick_step(), "%s stick drift" % _stick.capitalize()), _release_hint(), [["Cancel", _cancel]], false, true, true)
 
 func _release_hint(asked_again: int = 0) -> String:
-	var hint := "Flick the %s stick toward each arrow and let go, so it snaps back on its own. An arrow turns green once the stick settles; the yellow dots show where it came to rest." % _stick
+	var hint := "Flick the %s stick toward each arrow and let go. Each arrow turns green when it's done." % _stick
 	if asked_again > 0:
-		hint += "\n\n%s: the stick stopped much farther out than the others, as if a thumb was still on it. Flick %s once more and take your thumb fully off." % [
+		hint += "\n\n%s. Flick %s once more and take your thumb fully off." % [
 			"One arrow went grey again" if asked_again == 1 else "%d arrows went grey again" % asked_again,
 			"that direction" if asked_again == 1 else "those directions"]
 	elif _release_tracker != null and _release_tracker.rejected > 0:
-		hint += "\n\nOne release stopped far from the middle and was ignored. Take your thumb fully off the stick after each flick."
+		hint += "\n\nThat flick was ignored. Take your thumb fully off after each flick."
 	return hint
 
 func _track_release(delta: float) -> void:
@@ -334,7 +334,7 @@ func _start_trigger(trigger: String) -> void:
 	_view.focus = [trigger]
 	_view.triggers[trigger] = {"pulls": 0, "pulls_needed": Benchmark.TRIGGER_PULLS, "peak": rest}
 	_show_page(_step_title(4, "%s trigger" % SIDE[trigger].capitalize()),
-		"Squeeze the %s trigger slowly all the way in, then let it all the way out. Do it %d times. If this trigger doesn't respond, skip it." % [SIDE[trigger], Benchmark.TRIGGER_PULLS],
+		"Slowly squeeze the %s trigger all the way in and out, %d times. Skip it if it doesn't respond." % [SIDE[trigger], Benchmark.TRIGGER_PULLS],
 		[["Skip trigger", _finish_trigger.bind(true)], ["Cancel", _cancel]], false, true, true)
 
 func _track_trigger(delta: float) -> void:
@@ -393,7 +393,7 @@ func _build_summary() -> void:
 	var text := "\n".join(lines)
 	if not warnings.is_empty():
 		text += "\n\n" + "\n".join(warnings)
-	text += "\n\nTry it: let go of the sticks and the green rings stay centered, even where the white dots (the raw stick) sit off center. Squeeze the triggers to see them go from 0 to 100%."
+	text += "\n\nTry it: let go of the sticks and the green rings stay centered. Squeeze the triggers to see them go from 0 to 100%."
 	_summary_text = text;
 	_show_page("Profile ready", text, [["Save profile", _save_profile], ["Redo", _begin_session], ["Export CSV", _export_csv], ["Cancel", _cancel]])
 
@@ -409,7 +409,7 @@ func _save_profile() -> void:
 	if _profile.is_empty():
 		return
 	SaveManager.settings.set_data("controls", "controller_deadzone_profile", _profile.duplicate(true))
-	_show_setup("Profile saved. Both sticks use it in Play and in the sensitivity calibration, and the trigger settings are stored with it.")
+	_show_setup("Profile saved. It's used in Play and in the other calibrations.")
 
 #endregion
 

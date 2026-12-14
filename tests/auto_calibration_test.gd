@@ -21,8 +21,14 @@ const LOOK_DEADZONE := 0.2
 
 var Flow: Script
 var AimFlow: Script
+## The shared round code, with the turn arrow (loaded once the game's autoloads exist)
+var Rounds: Script
 ## Steps whose briefing was shown in the last play()
 var briefings: Array = []
+## Preview pictures on each briefing in the last play(), by step
+var previews: Dictionary = {}
+## The turn arrow per target in the last play(), by target
+var arrows: Dictionary = {}
 var failures: int = 0
 var checks: int = 0
 
@@ -42,6 +48,7 @@ func settle(frames: int = 3) -> void:
 func run() -> void:
 	Flow = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
 	AimFlow = load("res://modules/gameplay_manager/calibration/aim_curve_calibration.gd")
+	Rounds = load("res://modules/gameplay_manager/calibration/calibration_rounds.gd")
 	var args := OS.get_cmdline_user_args()
 	var repeat := args.find("--repeat")
 	if repeat >= 0:
@@ -57,6 +64,7 @@ func run() -> void:
 	recording_tests()
 	search_tests()
 	curve_shape_tests()
+	await arrow_tests()
 	await sensitivity_flow_tests()
 	await aim_flow_tests()
 	await habit_convergence_test()
@@ -720,11 +728,14 @@ class HumanBot:
 func play(flow, bot: HumanBot, max_frames: int = 150000, interruptions: bool = false) -> int:
 	var frames := 0
 	briefings = []
+	previews = {}
+	arrows = {}
 	var paused_once := not interruptions
 	var skipped_once := not interruptions
 	while flow._phase != flow.Phase.RESULTS and frames < max_frames:
 		if flow._phase == flow.Phase.BRIEFING:
 			briefings.append(flow._step)
+			previews[flow._step] = flow._body.find_children("*", "TextureRect", true, false).filter(func(t): return t.texture != null).size()
 			flow._continue()
 			await settle(1)
 			continue
@@ -735,6 +746,7 @@ func play(flow, bot: HumanBot, max_frames: int = 150000, interruptions: bool = f
 		frames += 1
 		if flow._phase != flow.Phase.RUNNING:
 			continue
+		watch_arrow(flow)
 		if not paused_once and flow._index >= 2 and flow._elapsed > 0.5:
 			paused_once = true
 			flow._pause_round()
@@ -758,6 +770,84 @@ func play(flow, bot: HumanBot, max_frames: int = 150000, interruptions: bool = f
 	set_axis(JOY_AXIS_RIGHT_Y, 0.0)
 	set_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	return frames
+
+## What the turn arrow did for the current target: whether the target ever
+## left the view, whether the arrow showed and how big, and whether it showed
+## with the target on screen
+func watch_arrow(flow) -> void:
+	var target = flow._spawner.get_current_target() if is_instance_valid(flow._spawner) else null
+	if target == null or flow._engagement.is_empty():
+		return
+	var camera: Camera3D = flow._camera()
+	var id: int = target.get_instance_id()
+	var in_view := camera.is_position_in_frustum(target.global_position)
+	if not arrows.has(id):
+		arrows[id] = {"kind": flow._engagement.kind, "left_view": false, "showed": false, "largest": 0.0, "full": flow._turn_arrow.size.y * Rounds.TurnArrow.SIZE,
+			"shown_on_screen": false, "seen": [false, false]}
+	var entry: Dictionary = arrows[id]
+	entry.left_view = entry.left_view or not in_view
+	# The arrow was drawn for the view a frame or two ago
+	var on_screen_since: bool = in_view and entry.seen[0] and entry.seen[1]
+	entry.seen = [entry.seen[1], in_view]
+	if flow._turn_arrow.radius() >= 1.0:
+		entry.showed = true
+		entry.largest = maxf(entry.largest, flow._turn_arrow.radius())
+		entry.shown_on_screen = entry.shown_on_screen or on_screen_since
+
+## The turn arrow: how big it is along a turn, which way it points, and where
+## the screen's edge is
+func arrow_tests() -> void:
+	var share := func(angle: float) -> float: return Rounds.arrow_share(angle, 140.0, 66.0)
+	check(is_equal_approx(share.call(140.0), 1.0) and is_equal_approx(share.call(170.0), 1.0), "the turn arrow is full size where it appears, and while you turn away")
+	check(share.call(66.0) == 0.0, "the turn arrow has shrunk away as the target reaches the edge of the screen")
+	var sizes := [130.0, 110.0, 90.0, 75.0, 67.0].map(func(a): return share.call(a))
+	var shrinking := true
+	for i in range(1, sizes.size()):
+		shrinking = shrinking and sizes[i] < sizes[i - 1]
+	check(shrinking, "the turn arrow shrinks steadily as the target gets closer: %s" % str(sizes.map(func(v): return snappedf(v, 0.01))))
+	var player := Node3D.new()
+	root.add_child(player)
+	var camera := Camera3D.new()
+	camera.fov = 103.0
+	player.add_child(camera)
+	var way := func(target: Vector3) -> Dictionary: return Rounds.arrow_guide(camera, target)
+	var right: Dictionary = way.call(Vector3(10, 0, 0))
+	check(right.direction.x > 0.99 and is_equal_approx(right.angle, 90.0), "a target to the right: the arrow points right (%s, %.0f°)" % [right.direction, right.angle])
+	var left: Dictionary = way.call(Vector3(-10, 0, 3))
+	check(left.direction.x < -0.99 and left.angle > 100.0, "a target behind to the left: the arrow points left")
+	var behind_up: Dictionary = way.call(Vector3(2, 5, 10))
+	check(behind_up.direction.x > 0.85 and behind_up.direction.y < -0.1, "a target behind, to the right and above: turn right and a little up, not straight up over the top (%s)" % behind_up.direction)
+	var below: Dictionary = way.call(Vector3(0, -10, -2))
+	check(below.direction.y > 0.99, "a target below: the arrow points down")
+	# The screen's edge: just outside it is out of view, just inside is on screen
+	var edges_match := true
+	for heading in [0.0, 90.0, 35.0, -140.0]:
+		var aim := deg_to_rad(heading)
+		var probe := Vector3(sin(aim), cos(aim), -1.0).normalized() * 10.0
+		var edge: float = way.call(probe).edge
+		for side in [-1.0, 1.0]:
+			var tilt := deg_to_rad(edge + side * 1.0)
+			var at := (Vector3(sin(aim), cos(aim), 0.0) * sin(tilt) + Vector3(0, 0, -cos(tilt))) * 10.0
+			edges_match = edges_match and camera.is_position_in_frustum(at) == (side < 0.0)
+	check(edges_match, "the arrow's idea of the screen's edge matches what's on screen")
+	player.rotation.y = deg_to_rad(40.0)
+	camera.rotation.x = deg_to_rad(-15.0)
+	var ahead := Vector3(-4, 1.5, -8)
+	var in_view: Dictionary = way.call(ahead)
+	var on_screen: Vector2 = (camera.unproject_position(ahead) - camera.get_viewport().get_visible_rect().size / 2.0).normalized()
+	check(in_view.direction.dot(on_screen) > 0.995, "a target in front: the arrow points where it is on screen (%s vs %s)" % [in_view.direction, on_screen])
+	player.queue_free()
+	await settle(1)
+
+## The turn arrow over a whole calibration: every turn gets it at full size,
+## targets that stay in view never do, and it's gone once a target is on screen
+func check_arrows(name: String) -> void:
+	var turns := arrows.values().filter(func(e): return e.kind == Curves.TURN)
+	var stayed := arrows.values().filter(func(e): return not e.left_view)
+	check(not turns.is_empty() and turns.all(func(e): return e.showed and e.largest >= 0.95 * e.full),
+		"%s: every turn target gets the arrow at full size (%d turns, radius %s of %.0f px)" % [name, turns.size(), str(turns.map(func(e): return roundi(e.largest))), turns[0].full if not turns.is_empty() else 0.0])
+	check(not stayed.is_empty() and stayed.all(func(e): return not e.showed), "%s: targets that stay in view never get the arrow (%d of them)" % [name, stayed.size()])
+	check(arrows.values().all(func(e): return not e.shown_on_screen), "%s: the arrow is gone once the target is on screen" % name)
 
 func new_flow(path: String = "res://tests/simulated_sensitivity_calibration.gd"):
 	var flow = load(path).new()
@@ -813,7 +903,32 @@ func sensitivity_flow_tests() -> void:
 	change_scene_to_file(global.MAIN_MENU_PATH)
 	await settle()
 	var selection = current_scene.get_node("RightControl/SelectCalibration")
-	check(not global.calibrations.has("compare_speeds") and global.calibrations.has("sensitivity") and global.calibrations.has("aim_test"), "the menu has Controller Sensitivity and the Controller Aim Test")
+	check(not global.calibrations.has("compare_speeds") and global.calibrations.has("sensitivity") and global.calibrations.has("aim_test"), "the menu has Controller Sensitivity and Fine-Tune Sensitivity")
+	check(global.calibrations.aim_test.title == "Fine-Tune Sensitivity", "the Controller Aim Test is now called Fine-Tune Sensitivity in the menu")
+	# Each calibration shows a thumbnail like the Play section's (400 × 200)
+	var thumbnail: TextureRect = selection.get_node("CurrentCalibration/VBoxContainer/Panel/Thumbnail")
+	var sized := true
+	for id in ["deadzone", "sensitivity", "aim_test", "padforge_export", "extra_help"]:
+		selection._select_calibration(id)
+		var texture := thumbnail.texture
+		sized = sized and texture != null and texture.get_size() == Vector2(400, 200) and texture.resource_path != "res://assets/images/missing.svg"
+	check(sized, "the calibration menu shows each entry's thumbnail, sized like the Play section's")
+	# Export to PadForge and Extra Help are entries of their own that run as soon as they're picked
+	var entries: Array = selection.get_node("Calibrations/Calibrations/ScrollContainer/Calibrations").get_children().map(func(b): return str(b.name))
+	check(entries == ["deadzone", "sensitivity", "aim_test", "padforge_export", "extra_help"], "Export to PadForge has its own entry, just above Extra Help: %s" % str(entries))
+	selection._select_calibration("sensitivity")
+	check(selection.get_node("%Calibrate").visible, "calibrations start with Calibrate")
+	selection.find_child("extra_help", true, false).pressed.emit()
+	await settle()
+	check(current_scene.scene_file_path.ends_with("extra_help.tscn"), "Extra Help opens as soon as it's picked")
+	var help = current_scene
+	check(help.get_node("%Back").has_focus() and help.get_node("Background").color == Color("111c29")
+		and help.find_children("*", "TextureRect", true, false).any(func(t): return t.texture != null),
+		"the help page is laid out like the calibration screens, with its screenshot, and Back focused")
+	help.get_node("%Back").pressed.emit()
+	await settle()
+	check(current_scene.scene_file_path == global.MAIN_MENU_PATH, "Back on the help page returns to the menu")
+	selection = current_scene.get_node("RightControl/SelectCalibration")
 	selection._select_calibration("sensitivity")
 	selection._start_calibration()
 	await settle()
@@ -822,13 +937,17 @@ func sensitivity_flow_tests() -> void:
 	check(buttons.has("Start calibration") and buttons.has("Fine-tune manually") and buttons.has("Set speed manually") and not buttons.any(func(t): return "Export" in t),
 		"setup offers the calibration, manual fine-tuning and Jeremiah's manual speed, and no export")
 	check(current_scene._style_picker.item_count == 3, "setup asks how you turn")
+	var saved_line: Label = current_scene._body.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("Saved:")).front()
+	check(saved_line.autowrap_mode == TextServer.AUTOWRAP_OFF and saved_line.get_minimum_size().x <= 904.0 and "Custom / Precision curves" in saved_line.text,
+		"the saved settings fit on one line (%.0f px): %s" % [saved_line.get_minimum_size().x, saved_line.text])
 	change_scene_to_file(global.MAIN_MENU_PATH)
 	await settle()
 	selection = current_scene.get_node("RightControl/SelectCalibration")
 	selection._select_calibration("aim_test")
 	selection._start_calibration()
 	await settle()
-	check(current_scene.scene_file_path.ends_with("aim_curve_calibration.tscn") and buttons_of(current_scene).has("Practice only (no changes)"), "the Controller Aim Test opens its fine-tuning, with plain practice still available")
+	check(current_scene.scene_file_path.ends_with("aim_curve_calibration.tscn") and buttons_of(current_scene).has("Practice only (no changes)"), "Fine-Tune Sensitivity opens its fine-tuning, with plain practice still available")
+	check(texts_of(current_scene)[0] == "Fine-Tune Sensitivity" and buttons_of(current_scene).has("Start fine-tuning"), "its setup uses the new name")
 
 	var started := Time.get_ticks_msec()
 	var played: Array = await play_sensitivity(7, "balanced", true)
@@ -843,6 +962,11 @@ func sensitivity_flow_tests() -> void:
 		flow._search_fine_x.speeds.map(func(v): return Curves.exponent_of_ratio(v)), flow._search_fine_y.speeds.map(func(v): return Curves.exponent_of_ratio(v)),
 		flow._curve_trial_samples.filter(func(t): return t.has("fine_x")).map(func(t): return "%d/%d/%d/%d|%d/%d/%d/%d" % [t.fine_x.past, t.fine_x.short, t.fine_x.hard, t.fine_x.count, t.fine_y.past, t.fine_y.short, t.fine_y.hard, t.fine_y.count])])
 	check(briefings == [flow.Step.WARMUP, flow.Step.SPEED, flow.Step.TURN], "each step starts with a briefing: %s" % str(briefings))
+	check(previews.get(flow.Step.WARMUP, 0) == 3 and previews.get(flow.Step.TURN, 0) == 0 and previews.get(flow.Step.SPEED, 0) == 0,
+		"the warm-up, which has the first targets out of view, shows what the turn arrow looks like; the other briefings have no pictures: %s" % str(previews))
+	check(Rounds._picture("res://assets/images/calibration/no_such_picture.png") == null, "a missing picture is left out rather than shown as an empty frame")
+	check_arrows("Controller Sensitivity")
+	check(flow._turn_arrow.color == flow.get_node("/root/SaveManager").settings.get_data("video_world", "target_color"), "the turn arrow is the targets' colour")
 	check(flow._search_x.speeds[0] == 180.0 and flow._search_y.speeds[0] == 135.0, "the speed searches start from fixed speeds, whatever was saved")
 	check(flow._search_fine_x.speeds[0] == Curves.center_ratio(Curves.START_EXPONENT) and flow._search_fine_y.speeds[0] == Curves.center_ratio(Curves.START_EXPONENT), "the curve searches start from the same gentle curve, whatever was saved")
 	for search in [flow._search_x, flow._search_y]:
@@ -874,7 +998,7 @@ func sensitivity_flow_tests() -> void:
 	flow._apply_recommendation()
 	check(saves.get_controller_rates() == s.rates and saves.get_controller_curve() == s.curve and saves.get_controller_vertical_curve() == s.vertical_curve, "Apply saves the baseline, replacing the earlier custom curves")
 	check(saves.settings.get_data("controls", "sensitivity_profile").method == "sensitivity_baseline", "Apply records the baseline's measurements")
-	check(buttons_of(flow).has("Continue to Controller Aim Test") and "Aim Test" in flow._status.text, "after applying, the next step is the Aim Test")
+	check(buttons_of(flow).has("Continue to Fine-Tune Sensitivity") and "Fine-Tune Sensitivity" in flow._status.text, "after applying, the next step is Fine-Tune Sensitivity")
 	check(not saves.get_calibration_history("test-controller").is_empty(), "the run is kept for comparing with the next one")
 
 	# Fine-tune opens inside the calibration and Cancel comes back to the results
@@ -915,6 +1039,8 @@ func aim_flow_tests() -> void:
 	var first_bot := HumanBot.new(11)
 	first_bot.ballistic = true
 	var frames: int = await play(flow, first_bot, 150000, true)
+	check(previews.get(flow.Step.WARMUP, 0) == 3 and previews.values().reduce(func(a, b): return a + b, 0) == 3, "the Aim Test's warm-up briefing shows the turn arrow; the others don't: %s" % str(previews))
+	check_arrows("Aim Test")
 	check(flow._phase == flow.Phase.RESULTS and not flow._recommendation.is_empty(), "the simulated player finishes the Aim Test (%d frames)" % frames)
 	var changes: Array = flow._refinements.map(func(e): return snappedf(e.largest_change * 100.0, 0.1))
 	print("Aim Test: %d frames (%.0f s of play, %.1f s to run), %d rounds, change per round %s%%, full tilt %s → %s, check %s" % [

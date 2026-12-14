@@ -14,6 +14,8 @@ extends Node3D
 
 const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
 const Curves = preload("res://modules/gameplay_manager/calibration/curve_calculations.gd")
+## What the Controller Aim Test is called now that it fine-tunes the curve
+const FINE_TUNE := "Fine-Tune Sensitivity"
 const ResponseCurve = preload("res://modules/gameplay_manager/calibration/response_curve.gd")
 const CurvePlot = preload("res://modules/gameplay_manager/calibration/look_curve_plot.gd")
 const Stage = preload("res://modules/gameplay_manager/calibration/calibration_stage.gd")
@@ -33,6 +35,12 @@ const CUE_HOLD := 1.0
 const CUE_FADE := 0.4
 ## Turn targets appear this many degrees to the left or right of the view
 const TURN_ANGLE := Vector2(75, 165)
+## Screenshots of the turn arrow for the briefings: appearing, shrinking, gone
+const ARROW_PREVIEWS := [
+	"res://assets/images/calibration/turn_arrow_1.png",
+	"res://assets/images/calibration/turn_arrow_2.png",
+	"res://assets/images/calibration/turn_arrow_3.png",
+]
 
 enum Phase { SETUP, BRIEFING, RUNNING, PAUSED, RESULTS, INTERRUPTED, TUNING }
 
@@ -81,7 +89,13 @@ var _hud: Control
 var _hud_panel: PanelContainer
 var _hud_text: Label
 var _round_cue: Label
-var _turn_cue: Label
+var _turn_arrow: TurnArrow
+## The target the arrow is guiding to, and how far away it was when the arrow
+## appeared (degrees): the arrow shrinks from there to nothing
+var _arrow_target: Node3D
+var _arrow_from := 0.0
+## The current target has been seen (or appeared in view): no arrow for it
+var _arrow_done := false
 var _device_picker: OptionButton
 var _start_button: Button
 var _status: Label
@@ -173,11 +187,10 @@ func _build_ui() -> void:
 	_round_cue.offset_top = 58
 	_round_cue.offset_bottom = 132
 	# Points the way to a target that is out of view (turns)
-	_turn_cue = _cue_label(34)
-	_turn_cue.offset_left = -260
-	_turn_cue.offset_right = 260
-	_turn_cue.offset_top = -150
-	_turn_cue.offset_bottom = -84
+	_turn_arrow = TurnArrow.new()
+	_turn_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_turn_arrow)
+	_turn_arrow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.hide()
 
 func _cue_label(size: int) -> Label:
@@ -314,6 +327,59 @@ func _stat_cards(cards: Array) -> HBoxContainer:
 		if card.has("note"):
 			box.add_child(_card_label(str(card.note), 17, Color(1, 1, 1, 0.75)))
 	return row
+
+## What the turn arrow looks like, in three screenshots, for a briefing before
+## rounds with targets out of view
+func _arrow_preview() -> void:
+	var pictures: Array[Texture2D] = []
+	for path: String in ARROW_PREVIEWS:
+		var picture := _picture(path)
+		if picture != null:
+			pictures.append(picture)
+	if not pictures.is_empty():
+		_picture_row(pictures)
+	_label("When a target appears out of view, an arrow will direct you towards it.", 20, MUTED)
+
+## A row of pictures, framed
+func _picture_row(pictures: Array[Texture2D]) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	_container().add_child(row)
+	for texture in pictures:
+		var frame := PanelContainer.new()
+		var style := _card_style(CARD_COLOR)
+		style.set_content_margin_all(0)
+		style.set_border_width_all(2)
+		style.border_color = Color(ACCENT, 0.35)
+		style.set_corner_radius_all(4)
+		frame.add_theme_stylebox_override("panel", style)
+		row.add_child(frame)
+		var picture := TextureRect.new()
+		picture.texture = texture
+		picture.custom_minimum_size = Vector2(288, 162)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		frame.add_child(picture)
+
+## A picture from the game's files: imported if it has been, read straight from
+## the file if not (a run that hasn't imported new files yet), or null
+static func _picture(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	if FileAccess.file_exists(path):
+		var image := Image.load_from_file(path)
+		if image != null and not image.is_empty():
+			return ImageTexture.create_from_image(image)
+	return null
+
+## The saved speeds and curves, on one line
+func _saved_settings_line() -> Label:
+	var rates := SaveManager.get_controller_rates()
+	var curves := [Benchmark.curve_name(SaveManager.get_controller_curve()), Benchmark.curve_name(SaveManager.get_controller_vertical_curve())]
+	var line := _label("Saved:   %d°/s left/right   •   %d°/s up/down   •   %s" % [roundi(rates.x), roundi(rates.y),
+		("%s curve" % curves[0]) if curves[0] == curves[1] else ("%s / %s curves" % curves)], 22, ACCENT)
+	line.autowrap_mode = TextServer.AUTOWRAP_OFF
+	return line
 
 ## A highlighted line for something that needs attention
 func _notice(text: String, color: Color = ACCENT) -> PanelContainer:
@@ -548,25 +614,82 @@ func _process(delta: float) -> void:
 		_close_engagement(false)
 		_spawner.skip_target()
 	_update_hud()
+	_update_turn_arrow(delta)
 
 func _update_hud() -> void:
 	_round_cue.modulate.a = 1.0 - clampf((_elapsed - CUE_HOLD) / CUE_FADE, 0.0, 1.0)
 	_round_cue.visible = _elapsed < CUE_HOLD + CUE_FADE
-	_update_turn_cue()
 	var target_number := mini(_hits + _skipped + 1, _round.targets.size())
 	var left := ceili(Curves.TARGET_TIMEOUT - _target_elapsed)
 	_hud_text.text = "%s\nTarget %d of %d   •   %d s left\nCritical %d   •   General %d\nEsc / Back to pause" % [
 		_hud_lines(), target_number, _round.targets.size(), left, _critical_hits, _general_hits]
 
-## Arrow toward a target that is out of view
-func _update_turn_cue() -> void:
+## The arrow to a target that appears out of view: it pops up beside the
+## crosshair pointing the way (up and down too), shrinks as the target gets
+## closer to the edge of the screen, and is gone once the target is on screen.
+## Targets that appear in view never get one, and once you've seen a target
+## it doesn't come back.
+func _update_turn_arrow(delta: float) -> void:
 	var target := _spawner.get_current_target() if is_instance_valid(_spawner) else null
-	if target == null or not is_instance_valid(_player) or _camera().is_position_in_frustum(target.global_position):
-		_turn_cue.hide()
+	if target == null or not is_instance_valid(_player):
+		_turn_arrow.clear()
 		return
-	var error := Curves.view_error(_player.rotation.y, _camera().rotation.x, _camera().global_position, target.global_position)
-	_turn_cue.text = "Turn right   ▶▶" if error.x > 0 else "◀◀   Turn left"
-	_turn_cue.show()
+	var camera := _camera()
+	var in_view := camera.is_position_in_frustum(target.global_position)
+	if target != _arrow_target:
+		_arrow_target = target
+		_arrow_done = in_view
+		_arrow_from = 0.0
+		_turn_arrow.clear()
+	if _arrow_done:
+		return
+	if in_view:
+		_arrow_done = true
+		_turn_arrow.clear()
+		return
+	var guide := arrow_guide(camera, target.global_position)
+	if _arrow_from <= 0.0:
+		_arrow_from = guide.angle
+		_turn_arrow.color = _target_color()
+		_turn_arrow.pop(guide.direction)
+	_turn_arrow.point(guide.direction, arrow_share(guide.angle, _arrow_from, guide.edge), delta)
+
+## The targets' colour (a setting), which the turn arrow shares so the eye
+## goes to it like it would to a target
+func _target_color() -> Color:
+	var color: Variant = SaveManager.settings.get_data("video_world", "target_color")
+	return color if color is Color else Color(1, 0.749, 0)
+
+## Where a target is from the view: its angle off the crosshair (degrees), the
+## way to it on screen, and the angle at which a target that way comes on
+## screen. In front, the way is where the target is on screen; behind, it's the
+## way to turn (left/right and up/down), since the view can't tip over the top.
+## The two blend between, so the arrow turns smoothly.
+static func arrow_guide(camera: Camera3D, target: Vector3) -> Dictionary:
+	var offset := target - camera.global_position
+	var local := camera.global_transform.basis.inverse() * offset
+	var ahead := -local.z / maxf(local.length(), 0.001)
+	var on_screen := Vector2(local.x, -local.y)
+	var view := camera.global_rotation
+	var error := Curves.view_error(view.y, view.x, camera.global_position, target)
+	var turn := Vector2(error.x * cos(view.x), -error.y)
+	var weight := smoothstep(0.0, 0.5, ahead)
+	var direction := on_screen.normalized() * weight + turn.normalized() * (1.0 - weight)
+	if direction.length() < 0.01:
+		direction = turn if turn.length() > 0.0 else Vector2.RIGHT
+	direction = direction.normalized()
+	# The screen's edge that way, as an angle off the crosshair
+	var screen := camera.get_viewport().get_visible_rect().size
+	var aspect := screen.x / maxf(screen.y, 1.0)
+	var half := tan(deg_to_rad(camera.fov / 2.0))
+	var reach := Vector2(half * aspect, half) if camera.keep_aspect == Camera3D.KEEP_HEIGHT else Vector2(half, half / aspect)
+	var edge := minf(reach.x / maxf(absf(direction.x), 0.0001), reach.y / maxf(absf(direction.y), 0.0001))
+	return {"angle": rad_to_deg(acos(clampf(ahead, -1.0, 1.0))), "direction": direction, "edge": rad_to_deg(atan(edge))}
+
+## How big the arrow is (0–1): full size where it appeared, nothing as the
+## target reaches the edge of the screen
+static func arrow_share(angle: float, from: float, edge: float) -> float:
+	return clampf((angle - edge) / maxf(from - edge, 1.0), 0.0, 1.0)
 
 func _on_shot() -> void:
 	if _round_active and _phase == Phase.RUNNING:
@@ -725,7 +848,8 @@ func _interrupt(message: String) -> void:
 func _clear_round() -> void:
 	_round_active = false
 	_round_cue.hide()
-	_turn_cue.hide()
+	_turn_arrow.clear()
+	_arrow_target = null
 
 	if is_instance_valid(_player) and _player.curve_recording_enabled:
 		_player.stop_curve_recording()
@@ -745,3 +869,74 @@ func _cancel() -> void:
 func _back() -> void:
 	_clear_round()
 	get_tree().change_scene_to_file(Global.MAIN_MENU_PATH)
+
+## A small badge beside the crosshair pointing the way to a target, in the
+## targets' colour: filled like a target's bullseye, ringed like its outer part
+class TurnArrow extends Control:
+	const CHEVRON := Color("1b2a3a")
+	## Like the target's outer part (TargetShapeSphere.general_darken)
+	const RING_DARKEN := 0.45
+	## Full size (radius), as a share of the screen height
+	const SIZE := 0.026
+	## How far from the crosshair it sits, as a share of the screen height
+	const DISTANCE := 0.1
+	## How small it gets before it's gone
+	const SMALLEST := 0.45
+	const POP_SECONDS := 0.15
+	const TURN_RATE := 18.0
+
+	var _angle := 0.0
+	var _share := 0.0
+	var _popped := 1.0
+	var showing := false
+	## The targets' colour
+	var color := Color(1, 0.749, 0)
+
+	## The arrow appears, pointing [param direction]
+	func pop(direction: Vector2) -> void:
+		_angle = direction.angle()
+		_share = 1.0
+		_popped = 0.0
+		showing = true
+		queue_redraw()
+
+	func point(direction: Vector2, share: float, delta: float) -> void:
+		_angle = lerp_angle(_angle, direction.angle(), 1.0 - exp(-TURN_RATE * delta))
+		_share = share
+		_popped = minf(_popped + delta / POP_SECONDS, 1.0)
+		queue_redraw()
+
+	func clear() -> void:
+		if showing:
+			showing = false
+			_share = 0.0
+			queue_redraw()
+
+	## Its radius now, in pixels
+	func radius() -> float:
+		if not showing:
+			return 0.0
+		return size.y * SIZE * lerpf(SMALLEST, 1.0, _share) * _pop_scale()
+
+	func direction() -> Vector2:
+		return Vector2.from_angle(_angle)
+
+	func _pop_scale() -> float:
+		# Grows in quickly with a slight overshoot
+		var t := _popped - 1.0
+		return 1.0 + 2.0 * t * t * t + 1.0 * t * t
+
+	func _draw() -> void:
+		var r := radius()
+		if r < 1.0:
+			return
+		var alpha := clampf(_share / 0.2, 0.0, 1.0) * clampf(_popped * 3.0, 0.0, 1.0)
+		var way := direction()
+		var center := size / 2.0 + way * size.y * DISTANCE
+		var ring := maxf(r * 0.14, 2.0)
+		draw_circle(center, r, Color(color.darkened(RING_DARKEN), alpha))
+		draw_circle(center, r - ring, Color(color, alpha))
+		var side := way.orthogonal()
+		var tip := center + way * r * 0.38
+		var chevron := PackedVector2Array([tip - way * r * 0.4 + side * r * 0.42, tip, tip - way * r * 0.4 - side * r * 0.42])
+		draw_polyline(chevron, Color(CHEVRON, alpha), maxf(r * 0.17, 2.0), true)

@@ -94,17 +94,15 @@ func _ready() -> void:
 func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
-	_clear_screen("Controller Aim Test", "Fine-tunes your saved curve for hitting targets: wide flicks, mid flicks, fine adjustments, and turns to targets behind you. After each round, it works out from how far each first push got the speed you expect at every part of the stick, and moves your curve toward it: most of the way at first, less each round. Usually 3–8 rounds of 14 targets. Each run continues from your saved curve. Your max turn speed stays where Controller Sensitivity set it.")
-	var rates := SaveManager.get_controller_rates()
-	_label("Your saved settings     %.1f°/s left/right (%s)    •    %.1f°/s up/down (%s)" % [
-		rates.x, Benchmark.curve_name(SaveManager.get_controller_curve()), rates.y, Benchmark.curve_name(SaveManager.get_controller_vertical_curve())], 24, ACCENT)
+	_clear_screen(FINE_TUNE, "Fine-tunes your curve to how you aim, round by round. Usually 3–8 short rounds.")
+	_saved_settings_line()
 	var profile: Variant = SaveManager.settings.get_data("controls", "sensitivity_profile", {})
 	if not profile is Dictionary or not (profile as Dictionary).get("method", "") in ["sensitivity_baseline", "aim_test_refinement"]:
-		_label("Tip: run Controller Sensitivity first for a baseline to start from.", 20, MUTED)
-	_label("Turning style: %s (set in Controller Sensitivity). Shoot with RT/R2. Pause any time with Esc / Back." % Curves.STYLE_NAMES[_style], 20)
+		_label("Tip: run Controller Sensitivity first.", 20, MUTED)
+	_label("Shoot with RT/R2. Pause with Esc / Back.", 22)
 	_add_device_picker()
 	var actions := _buttons()
-	_start_button = _button(actions, "Start aim test", _begin_session, true)
+	_start_button = _button(actions, "Start fine-tuning", _begin_session, true)
 	_button(actions, "Practice only (no changes)", _practice)
 	_button(actions, "Fine-tune manually", _open_live_range.bind({}, "Back to setup"))
 	_button(actions, "Back to menu", _back)
@@ -258,14 +256,16 @@ func _brief() -> void:
 	_clear_round()
 	_phase = Phase.BRIEFING
 	var texts := {
-		Step.WARMUP: "Six targets at your saved settings to get going, including one behind you: follow the arrow. Not scored.",
-		Step.REFINE: "Hit each target as quickly and cleanly as you can. Your curve changes a little after each round; the next round's cue says what changed. It stops once a round barely changes anything.",
-		Step.CHECK: "Your starting curve and the refined one take turns, round by round. They aren't labelled, so just aim naturally.",
+		Step.WARMUP: "A few practice targets to get comfortable. Not scored.",
+		Step.REFINE: "Hit the bullseye on each target quickly. Your curve adjusts after each round until it settles.",
+		Step.CHECK: "Your old and new curves take turns. Just aim naturally.",
 	}
 	_clear_screen(["Warm-up", "Fine-tuning", "Check"][_step], texts[_step])
+	if _step == Step.WARMUP:
+		_arrow_preview()
 	var actions := _buttons()
 	_button(actions, "Continue", _continue, true).grab_focus()
-	_button(actions, "Cancel aim test", _cancel)
+	_button(actions, "Cancel fine-tuning", _cancel)
 
 func _continue() -> void:
 	if _phase == Phase.BRIEFING and not _queue.is_empty():
@@ -274,7 +274,7 @@ func _continue() -> void:
 func _hud_lines() -> String:
 	match int(_round.step):
 		Step.REFINE:
-			return "Controller Aim Test   •   Round %d\nLeft/right %d°/s   •   Up/down %d°/s at full tilt" % [_refinements.size() + 1, roundi(_round.rates.x), roundi(_round.rates.y)]
+			return FINE_TUNE + "   •   Round %d\nLeft/right %d°/s   •   Up/down %d°/s at full tilt" % [_refinements.size() + 1, roundi(_round.rates.x), roundi(_round.rates.y)]
 		Step.CHECK:
 			return "Check   •   %s" % _round.cue
 	return "Warm-up"
@@ -463,8 +463,7 @@ func _show_results(save_error: String = "") -> void:
 	_clear_round()
 	_phase = Phase.RESULTS
 	if _recommendation.is_empty():
-		_clear_screen("Not enough to go on", "Only %d%% of the targets were hit before their %d seconds ran out, so the curve wasn't changed. Your saved settings are unchanged." % [
-			roundi(100.0 * _hit_share(_trials(Step.REFINE))), int(Curves.TARGET_TIMEOUT)])
+		_clear_screen("Not enough to go on", "Only %d%% of targets were hit in time. Your saved settings are unchanged." % roundi(100.0 * _hit_share(_trials(Step.REFINE))))
 		var retry := _buttons()
 		_button(retry, "Keep current", _back, true).grab_focus()
 		_button(retry, "Run again", _show_setup)
@@ -481,7 +480,7 @@ func _show_results(save_error: String = "") -> void:
 		{"label": "Up / down", "value": "%d°/s" % roundi(_rates.y), "color": VERTICAL_COLOR, "note": _full_tilt_note(_start_rates.y, _rates.y)},
 	])
 	if _turn_was > 0.0:
-		_notice("Max turn speed is back to %d°/s, as Controller Sensitivity set it (earlier Aim Test runs had moved it to %d°/s)." % [roundi(_turn_speed), roundi(_turn_was)])
+		_notice("Max turn speed is back to %d°/s, as Controller Sensitivity set it (earlier fine-tuning had moved it to %d°/s)." % [roundi(_turn_speed), roundi(_turn_was)])
 	for axis in 2:
 		if not _bounce_slowed[axis].is_empty():
 			var travels: Array = _bounce_slowed[axis].duplicate()
@@ -706,8 +705,7 @@ func _apply_recommendation() -> void:
 	if err != OK:
 		_show_results("Could not save the curve (%s). You can retry Apply." % error_string(err))
 		return
-	_show_setup("Applied the fine-tuned curve: %d°/s left/right (%s), %d°/s up/down (%s) at full tilt. Run the Aim Test again any time; it continues from here." % [
-		roundi(_rates.x), Benchmark.curve_name(_curves[0]), roundi(_rates.y), Benchmark.curve_name(_curves[1])])
+	_show_setup("Applied the fine-tuned curve. Run it again any time; it continues from here.")
 
 func _fine_tune() -> void:
 	if _recommendation.is_empty():
@@ -723,4 +721,4 @@ func _live_range_closed(saved: bool, previous: Phase) -> void:
 		_show_setup()
 
 func _cancel() -> void:
-	_show_setup("Aim test cancelled. Your saved settings are unchanged.")
+	_show_setup("Fine-tuning cancelled. Your saved settings are unchanged.")

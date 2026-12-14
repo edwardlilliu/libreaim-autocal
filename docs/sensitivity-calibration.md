@@ -1,9 +1,9 @@
-# Controller sensitivity and the Controller Aim Test
+# Controller Sensitivity and Fine-Tune Sensitivity
 
 There are two calibrations, meant to be run in order:
 
 1. **Controller Sensitivity** finds your baseline curve: how fast to aim left/right and up/down at full tilt and near the center of the stick, and how fast to turn at full tilt. That covers general movement and snapping to things.
-2. **Controller Aim Test** fine-tunes the curve for hitting targets after the snap. It starts from whatever is saved and refines it a little more each run.
+2. **Fine-Tune Sensitivity** (formerly the Controller Aim Test; its id is still `aim_test`) fine-tunes the curve for hitting targets after the snap. It starts from whatever is saved and refines it a little more each run.
 
 Aim with the right stick and fire with RT/R2 everywhere. Both use the same controller settings as Play, and the selected controller's saved stick deadzone when there is one.
 
@@ -43,7 +43,19 @@ Linear and Precision are the two ends of one family: speed = travel ^ curve, wit
 3. **Turns.** Rounds of six targets out of view, 75–165° to your left or right and at different heights.
    - The targets are spread around the arena (never more than 150° either side of its front), so turns go back and forth instead of round and round.
    - The targets are big, since this is about turning and stopping, not precise aim.
+   - **The turn arrow** shows the way, so there's nothing to read (see below).
    - The max turn speed homes in the same way: faster after rounds where fewer turns carried past than your style allows, slower when more did. That takes 4 to 10 rounds.
+
+**The turn arrow.** In every round of both calibrations, a target that appears out of view gets a small arrow beside the crosshair. It's in the targets' colour (the target colour setting), filled like a bullseye and ringed like a target's outer part, so the eye goes to it the way it would to a target:
+
+- It points the way to the target, up or down too. Behind you it points the way to turn, left or right first, since the view can't tip over the top.
+- It shrinks and fades as the target gets closer to the edge of the screen, and is gone once the target is on screen. It doesn't come back for that target.
+- Targets that appear in view never get one.
+- Both warm-ups, which have the first targets out of view, show three screenshots of it (`assets/images/calibration/`): appearing, shrinking, and gone with the target on screen. If the pictures can't be loaded, they're left out rather than shown as empty frames.
+
+**The menu.** **Export to PadForge** and **Extra Help** are entries of their own that run as soon as they're picked; the calibrations are picked, then started with **Calibrate**. Each entry has a thumbnail in the style of the Play section's (`icon.svg` in its folder, 400 × 200, slate on the dark panel), shown in the list and above its description.
+
+**Instructions are kept short.** Each setup and briefing says what to do in a line or two, for example: "Targets will now appear outside your view. Snap towards them and hit the bullseye quickly." How each step works is here, not on screen.
 
 **The baseline:**
 
@@ -65,7 +77,7 @@ Linear and Precision are the two ends of one family: speed = travel ^ curve, wit
 
 **Buttons:**
 
-- **Apply baseline** saves it and *replaces any curve the Aim Test made*, since those fixes were measured at the old speeds. It then offers **Continue to Controller Aim Test**.
+- **Apply baseline** saves it and *replaces any fine-tuned curve*, since those fixes were measured at the old speeds. It then offers **Continue to Fine-Tune Sensitivity**.
 - **Fine-tune** adjusts the baseline by hand.
 - **Keep current** leaves everything as it was.
 - **Run again** returns to setup.
@@ -82,18 +94,18 @@ Measured with a simulated player (`--repeat` in the test suite): reaction time, 
 
 The simulated player's small moves nearly always land, so its curve stays at the starting 1.5. The curve search itself is tested against model players whose small moves carry past more often as the center gets faster and need hard pushes as it gets slower. From the same start, it settles within about 0.15 of each one's balance point, from Linear to past Precision.
 
-## Controller Aim Test
+## Fine-Tune Sensitivity
 
-**Auto Calibrate → Controller Aim Test → Start aim test.**
+**Auto Calibrate → Fine-Tune Sensitivity → Start fine-tuning.**
 
-- **Rounds.** Each round has 14 targets: the aim test's own wide flicks (two straight left or right, one straight up or down), mid flicks and fine adjustments, plus two turns to targets out of view. Targets are normal size.
+- **Rounds.** Each round has 14 targets: the classic aim test's own wide flicks (two straight left or right, one straight up or down), mid flicks and fine adjustments, plus two turns to targets out of view. Targets are normal size.
 - **First pushes.** Every approach to a target (everything pushed one way toward it until you turn back) starts with a planned first push. It ends where the push eases off and picks up again, where you let go, or where you turn back. No pause is needed for any of these. From Henry's recording each first push gives two things:
   - how far it got against how far there was to go (its reach), and
   - how much of that distance it covered at each stick travel, on the way up and back down.
   A push that came up 20% short using mostly 40–60% stick says the curve is slower than you expect around there. A push also ends where the stick flips straight to the other side. A first push is expected to reach the target. People stop short by different amounts for different moves: well short on small, careful ones, nearly on target on big flicks. So no single "expected short" value fits everyone. One that fits someone's flicks reads their careful moves as too slow, and one that fits their careful moves reads their flicks as too fast. Bobbing is caught directly instead (see bouncing below).
   - Only the part of a push that went past the target itself counts double, which leans the result a little slow.
   - A first push held at full tilt for a quarter second or more says too slow, whatever its reach. When you hold full tilt you let go once you see you've arrived, so the push lands near the target at any speed, and waiting on the stick is the real signal. Controller Sensitivity's snaps work the same way.
-- **Your habit, and how much you adapt.** People partly adapt to whatever curve they're given, which hides part of any mismatch, and how much varies from person to person. Because the Aim Test changes the curve every round, it can tell the two apart. It compares how your first pushes changed as the curve changed, which measures how much you adapt. What's left is the speed you expect at each stick travel (your habit). The fit is a regularized least-squares fit over 11 points along the stick, kept smooth from one point to the next, with:
+- **Your habit, and how much you adapt.** People partly adapt to whatever curve they're given, which hides part of any mismatch, and how much varies from person to person. Because fine-tuning changes the curve every round, it can tell the two apart. It compares how your first pushes changed as the curve changed, which measures how much you adapt. What's left is the speed you expect at each stick travel (your habit). The fit is a regularized least-squares fit over 11 points along the stick, kept smooth from one point to the next, with:
   - Overshoots counting double, so a part of the stick that scatters both ways ends a little slower than the habit. Overshooting costs a turn back.
   - Pushes held back by the stick's round edge (a big diagonal, where both axes share full tilt) left out. That isn't the curve's doing.
   - Every first push of the run so far counted (older rounds count less), which is also what shows how much you adapt.
@@ -111,7 +123,7 @@ The simulated player's small moves nearly always land, so its curve stays at the
 - **When it stops.** Once two rounds in a row changed nothing by more than 2.5% (after at least 3 rounds), or after 8 rounds.
 - **Later runs** continue from the saved curve and keep what was learned (if it was learned with the same measurement plan: a new plan starts the learning over from your saved curve). Stick travels that earlier runs already measured well move in smaller steps, so the curve settles instead of wobbling. Travels with little evidence so far keep their full steps. A curve you've changed by hand in Fine-tune starts fresh.
 - **The max turn speed stays put.** It belongs to Controller Sensitivity, which sets it for moving around and snapping to areas against big targets. The turn boost (above 85% stick on left/right) has its own fit points and only reshapes so the curve still reaches the same full tilt. Its own mismatch doesn't bend the aiming part of the curve.
-  - If earlier Aim Test runs lowered it (before this rule), the next run puts it back to the speed on record from Controller Sensitivity for this controller and says so. A speed you set by hand in Fine-tune stays as it is.
+  - If earlier fine-tuning runs lowered it (before this rule), the next run puts it back to the speed on record from Controller Sensitivity for this controller and says so. A speed you set by hand in Fine-tune stays as it is.
   - To turn faster or slower, run Controller Sensitivity again. Pick **Fast** under **How you turn** if you want turns that carry past more often in exchange for speed.
 - **Check.** If the curve changed by more than 3%, your starting curve and the fine-tuned one take turns (A B B A), scored like Jeremiah's comparison. The result only decides which button is highlighted.
 
@@ -154,7 +166,7 @@ A player who is careful in the way people are (small moves stop well short on pu
 
 Players who adapt very heavily hide most of any mismatch, so their curves move less, though they also cope with almost any curve.
 
-A player with an up/down curve that leaps off the center and then goes flat (like one seen in testing), who is used to a gentle center, bounced over targets. At 10% stick, one Aim Test run took the curve from 33°/s to 4°/s, and a second left it at 5°/s (that player's habit: 6°/s).
+A player with an up/down curve that leaps off the center and then goes flat (like one seen in testing), who is used to a gentle center, bounced over targets. At 10% stick, one Fine-Tune Sensitivity run took the curve from 33°/s to 4°/s, and a second left it at 5°/s (that player's habit: 6°/s).
 
 A player whose up/down top speed was far too slow (75°/s, used to 200°/s) held the stick at full tilt waiting on it. One run took it to 155°/s.
 
@@ -177,7 +189,7 @@ Opened from results, the range starts from the suggestion and labels it **Sugges
 
 ## Exporting saved settings
 
-Apply your calibration or manual edits first. **Auto Calibrate → Controller Sensitivity → Export saved to PadForge** writes three files to a new dated folder under `user://exports/`.
+Apply your calibration or manual edits first. **Auto Calibrate → Export to PadForge** writes three files as soon as it's picked, to a new dated folder under `user://exports/`.
 
 - **LibreAim-Right-Stick.pfprofile** is the native PadForge profile. It preserves separate horizontal and vertical right-stick curves.
 - **sensitivity.json** (schema version 3) records both speeds and both curves, including PadForge point lists per axis (`curve_points`, `vertical_curve_points`).
@@ -185,7 +197,7 @@ Apply your calibration or manual edits first. **Auto Calibrate → Controller Se
 
 ## Verification
 
-For a [native PadForge export](../readme.md#export-to-padforge), choose **Export saved to PadForge** under **Auto Calibrate → Controller Sensitivity**. Check that the new folder contains **LibreAim-Right-Stick.pfprofile** alongside the JSON and XML. Import the `.pfprofile` into PadForge, assign a controller and check both aim axes at half travel. Linear should output about 50% and Precision about 25%. Check that the left stick and triggers still respond normally.
+For a [native PadForge export](../readme.md#export-to-padforge), pick **Auto Calibrate → Export to PadForge**. Check that the new folder contains **LibreAim-Right-Stick.pfprofile** alongside the JSON and XML. Import the `.pfprofile` into PadForge, assign a controller and check both aim axes at half travel. Linear should output about 50% and Precision about 25%. Check that the left stick and triggers still respond normally.
 
 On Windows, from the repository directory:
 
@@ -204,10 +216,10 @@ On Windows, from the repository directory:
 - the searches homing in under noise, including the curve search against model players
 - the baseline curve and its boost
 - the first-push fit (recovering a known habit and adaptation) and reshaping by stick travel
-- one Aim Test run moving a curve most of the way to a differently shaped habit
+- one Fine-Tune Sensitivity run moving a curve most of the way to a differently shaped habit
 - bouncing: crossings detected (including flipping the stick straight over), a bouncing center slowed and kept slow over a second run, and jumpy curves evened out
 - what a first push says: holding full tilt means too slow, only the part past the target counts double, bounce caps leave no steps, no quick-off-the-mark center
-- both calibrations played end to end by the simulated player, including pause, a skipped target, Apply, Fine-tune (Apply and Cancel), and a second Aim Test run continuing from the first
+- both calibrations played end to end by the simulated player, including pause, a skipped target, Apply, Fine-tune (Apply and Cancel), and a second Fine-Tune Sensitivity run continuing from the first
 
 Jeremiah's `sensitivity_calibration_test.gd` still covers the benchmark rules, temporary speeds per round, controller-only input, pause, disconnect, cancel, timeouts, saving and the live range.
 
@@ -223,6 +235,6 @@ Manual check with a real controller:
 
 1. **Speeds and curve.** Run Controller Sensitivity twice. Each search should home in, both runs should give a curve (not a straight line) unless your small moves really do balance there, and the two results should be close.
 2. **Turns.** Turn targets should land at varied spots without you spinning in circles.
-3. **Aim Test.** Apply the baseline, then run the Aim Test two or three times. The first run should change the curve the most. In **What changed**, and in the region lines under **Show all details**, parts where first pushes got well short of the target should speed up, and parts where they carried past should slow down. Later runs should change less and less.
+3. **Fine-Tune Sensitivity.** Apply the baseline, then run Fine-Tune Sensitivity two or three times. The first run should change the curve the most. In **What changed**, and in the region lines under **Show all details**, parts where first pushes got well short of the target should speed up, and parts where they carried past should slow down. Later runs should change less and less.
 4. **Fine-tune.** Open it from the results. Apply and Cancel should both bring you back.
 5. **Play.** Restart and check both speeds and curves in **Settings → Controls**. In Play, the turn boost should only kick in at the very end of the stick.

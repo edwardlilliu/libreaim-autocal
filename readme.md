@@ -4,7 +4,7 @@ A free and open source FPS aim trainer, made with Godot 4.
 
 ## Controller sensitivity calibration
 
-Open `project.godot` in Godot 4.7 and run the project. Under **Auto Calibrate**, run **Controller Sensitivity** first: it measures your curve (left/right and up/down speeds at full tilt and near the center of the stick, homing in round by round) and a max turn speed for moving around and snapping to things, sized by how you like to turn. Then run the **Controller Aim Test**, which fine-tunes that curve for hitting targets, a little more each run until it settles. Either one can open a live range to adjust speeds and curves by hand. Aim with the right stick, move with the left stick and fire with RT/R2. Everything uses the same controller settings as Play.
+Open `project.godot` in Godot 4.7 and run the project. Under **Auto Calibrate**, run **Controller Sensitivity** first: it measures your curve (left/right and up/down speeds at full tilt and near the center of the stick, homing in round by round) and a max turn speed for moving around and snapping to things, sized by how you like to turn. Then run **Fine-Tune Sensitivity**, which fine-tunes that curve for hitting targets, a little more each run until it settles. Either one can open a live range to adjust speeds and curves by hand. Aim with the right stick, move with the left stick and fire with RT/R2. Everything uses the same controller settings as Play.
 
 See [the calibration guide](docs/sensitivity-calibration.md) for how both work, how repeatable they are, and test instructions.
 
@@ -12,7 +12,7 @@ Targets are two spheres, a small **critical** sphere inside a larger **general**
 
 ## Export to PadForge
 
-1. Apply the settings you want in **Controller Sensitivity** or **Controller Aim Test**. Return to **Auto Calibrate → Controller Sensitivity** and choose **Export saved to PadForge**.
+1. Apply the settings you want in **Controller Sensitivity** or **Fine-Tune Sensitivity**. Then pick **Auto Calibrate → Export to PadForge**. It exports straight away and opens the folder; **Extra Help** shows how to import it.
 2. Open **Profiles → Get Profiles → Import a File** in PadForge and choose **LibreAim-Right-Stick.pfprofile** from the folder LibreAim opened. Activate the imported profile and assign your gamepad to its Xbox slot.
 3. Check both right-stick curves. At half usable travel, Linear gives 50% output and Precision gives about 25%. PadForge keeps curves you already set on the device. Apply the response curve only once.
 
