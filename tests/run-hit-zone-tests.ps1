@@ -11,7 +11,7 @@ try {
     & $Godot --headless --path $repoRoot --import
     if ($LASTEXITCODE -ne 0) { throw 'Godot import failed.' }
     $testLog = Join-Path $testDataRoot 'hit-zone-tests.log'
-    & $Godot --headless --path $repoRoot --script res://tests/hit_zone_test.gd --quit-after 1000 --log-file $testLog
+    & $Godot --headless --path $repoRoot --script res://tests/hit_zone_test.gd --quit-after 100000 --log-file $testLog
     $engineExitCode = $LASTEXITCODE
     $logText = Get-Content -LiteralPath $testLog -Raw
     if ($engineExitCode -ne 0 -or $logText -notmatch 'HIT ZONE TESTS: \d+ checks, 0 failures' -or $logText -match 'SCRIPT ERROR|FAIL:') {

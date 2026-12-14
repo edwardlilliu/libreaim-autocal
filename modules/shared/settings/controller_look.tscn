@@ -48,11 +48,22 @@ scrollable = false
 
 [node name="Label" type="Label" parent="CurveRow"]
 size_flags_horizontal = 3
-text = "Stick response"
+text = "Stick response left / right"
 
 [node name="Curve" type="Button" parent="CurveRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 0)
-toggle_mode = true
 text = "Linear"
-tooltip_text = "Precision slows small stick movements while keeping full-tilt speed."
+tooltip_text = "Press to switch the left/right stick response. Precision slows small stick movements while keeping full-tilt speed. Custom is the curve the sensitivity calibration made for you."
+
+[node name="VerticalCurveRow" type="HBoxContainer" parent="."]
+
+[node name="Label" type="Label" parent="VerticalCurveRow"]
+size_flags_horizontal = 3
+text = "Stick response up / down"
+
+[node name="VerticalCurve" type="Button" parent="VerticalCurveRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+text = "Linear"
+tooltip_text = "Press to switch the up/down stick response. Precision slows small stick movements while keeping full-tilt speed. Custom is the curve the sensitivity calibration made for you."

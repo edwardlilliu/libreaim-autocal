@@ -1,191 +1,122 @@
-extends Node3D
-## Short, controller-only comparison of turn speeds with explicit apply.
-## The existing aim-test scenario supplies its targets; ordinary Play is unchanged.
+extends "res://modules/gameplay_manager/calibration/calibration_rounds.gd"
+## Controller Sensitivity: finds the baseline the Controller Aim Test then
+## refines. Controller-only, with explicit apply; the aim-test scenario
+## supplies its targets, and ordinary Play is unchanged.
+##
+## Grew out of Jeremiah's quick turn-speed comparison (same rounds, scoring
+## and setup screen) and Henry's curve recording, which follows every frame.
+##
+## Steps (see docs/sensitivity-calibration.md):
+## 1. Warm-up at a reference speed, not scored.
+## 2. Speeds and curve: rounds of snaps straight left/right and straight
+##    up/down, plus small targets near the crosshair. After each round, each
+##    axis's full-tilt speed moves toward balance (down if snaps overshot, up
+##    if the stick sat pinned at full tilt), and so does the center of its
+##    curve (slower if small moves carried past, faster if they fell short or
+##    needed a hard push). The moves shrink round by round, so all four home
+##    in; each result is the average of its second half. Each axis's curve is a
+##    step between Jeremiah's Linear and Precision (Benchmark.shape_curve),
+##    measured from Henry's recording.
+## 3. Turns: targets out of view, around the arena. The max turn speed (full
+##    tilt left/right, reached through a turn boost above 85% stick) homes in
+##    the same way, settling where turns overshoot as often as the player's
+##    turning style allows.
+##
+## Applying saves both speeds and the general curves (left/right with the
+## turn boost), replacing any curve the Aim Test made, and points to the Aim
+## Test.
 
-const Benchmark = preload("res://modules/gameplay_manager/calibration/sensitivity_benchmark.gd")
+const AIM_TEST_PATH := "res://modules/gameplay_manager/calibration/aim_curve_calibration.tscn"
 const SensitivityExport = preload("res://modules/gameplay_manager/calibration/sensitivity_export.gd")
-const Crosshair = preload("res://modules/shared/crosshair.gd")
-const AIM_SCENE = preload("res://assets/default_data/custom_resources/calibrations/aim_test/scenario.tscn")
-const ACCENT := Color("a8e6cf")
-const CUE_HOLD := 1.0
-const CUE_FADE := 0.4
 
-enum Phase { SETUP, RUNNING, PAUSED, RESULTS, INTERRUPTED }
-var _phase: Phase = Phase.SETUP
-var _previous_scenario: Dictionary
+enum Step { WARMUP, SPEED, TURN }
+const STEP_TITLES := ["Warm-up", "Step 1 of 2 · Speeds and curve", "Step 2 of 2 · Turns"]
+
+const H := Stage.Direction.HORIZONTAL
+const V := Stage.Direction.VERTICAL
+## One speed round: snaps straight left/right and straight up/down, in turn,
+## and small moves near the crosshair for the fine-aim speeds
+const SPEED_ROUND := [
+	[Curves.MID, H], [Curves.FINE, H], [Curves.MID, V], [Curves.WIDE, H], [Curves.FINE, V], [Curves.WIDE, V],
+	[Curves.MID, H], [Curves.FINE, V], [Curves.WIDE, V], [Curves.WIDE, H], [Curves.FINE, H], [Curves.MID, V],
+]
+const TURNS_PER_ROUND := 6
+## Turn targets in this step are areas to snap to, larger than aim targets
+const TURN_AREA_RADIUS := 1.2
+const WARMUP_ROUND := [
+	[Curves.MID, H], [Curves.MID, V], [Curves.WIDE, H], [Curves.WIDE, V],
+	[Curves.TURN, Stage.Direction.ANY, TURN_AREA_RADIUS], [Curves.TURN, Stage.Direction.ANY, TURN_AREA_RADIUS],
+]
+## Where the searches start (°/s), whatever was saved before
+const START_SPEED := Vector2(180.0, 135.0)
+const SPEED_LIMITS := Vector2(50.0, 720.0)
+
+## Rounds don't need a fixed target sequence to compare, but the same sequence
+## every run keeps runs alike
+const SEED := 5310000
+
+var _step: Step = Step.WARMUP
 var _baseline: float
 var _baseline_rates: Vector2
 var _trial_curve: String
-var _device: int = -1
-var _device_name: String = ""
-var _device_guid: String = ""
-var _speeds: Array[float] = []
-var _index: int = 0
-var _search_results: Array[Dictionary] = []
-var _curve_trial_samples: Array[Dictionary] = []
+var _trial_vertical_curve: String
+## Adaptive searches: left/right speed, up/down speed, max turn speed, and
+## the center of each axis's curve (Curves.center_ratio)
+var _search_x: Dictionary = {}
+var _search_y: Dictionary = {}
+var _search_fine_x: Dictionary = {}
+var _search_fine_y: Dictionary = {}
+var _search_turn: Dictionary = {}
+## What the last round did to each search, for the next round's cue
+var _last_change: String = ""
 var _recommendation: Dictionary = {}
-var _round_active: bool = false
-var _elapsed: float = 0.0
-var _shots: int = 0
-var _hits: int = 0
-## Hits on the small critical area / the larger general area this round
-var _critical_hits: int = 0
-var _general_hits: int = 0
-var _last_hit_time: float = 0.0
-var _times: Array[float] = []
-var _scenario: Node3D
-var _player: PlayerManager
-var _spawner: CalibrationTargetSpawner
-var _canvas: CanvasLayer
-var _screen: Control
-var _panel: PanelContainer
-var _body: VBoxContainer
-var _hud: Control
-var _hud_panel: PanelContainer
-var _hud_text: Label
-var _round_cue: Label
-var _device_picker: OptionButton
-var _start_button: Button
+var _history: Array[Dictionary] = []
+var _style: String = "balanced"
+var _style_picker: OptionButton
+var _style_hint: Label
 var _manual_speed: SpinBox
-var _status: Label
-var _session_seed: int
+var _session_seed: int = SEED
 
 func _ready() -> void:
-	_previous_scenario = Global.current_scenario.duplicate(true)
 	_baseline = _saved_speed()
-	process_mode = Node.PROCESS_MODE_ALWAYS
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	Input.joy_connection_changed.connect(_on_controller_changed)
-	_build_ui()
-	_show_setup()
-
-func _exit_tree() -> void:
-	Global.current_scenario = _previous_scenario
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_style = SaveManager.get_controller_turn_style()
+	super()
 
 func _saved_speed() -> float:
 	return SaveManager.get_controller_sensitivity()
 
-func _build_ui() -> void:
-	_canvas = CanvasLayer.new()
-	add_child(_canvas)
-	_screen = Control.new()
-	_canvas.add_child(_screen)
-	_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var background := ColorRect.new()
-	background.color = Color("111c29")
-	_screen.add_child(background)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center := CenterContainer.new()
-	_screen.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_panel = PanelContainer.new()
-	_panel.custom_minimum_size.x = 1000
-	_panel.add_theme_stylebox_override("panel", _panel_style())
-	center.add_child(_panel)
-	var margins := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margins.add_theme_constant_override("margin_" + side, 32)
-	_panel.add_child(margins)
-	_body = VBoxContainer.new()
-	_body.add_theme_constant_override("separation", 18)
-	margins.add_child(_body)
-	_hud = Control.new()
-	_canvas.add_child(_hud)
-	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud_panel = PanelContainer.new()
-	_hud_panel.position = Vector2(28, 24)
-	_hud_panel.add_theme_stylebox_override("panel", _panel_style())
-	_hud.add_child(_hud_panel)
-	_hud_text = Label.new()
-	_hud_text.add_theme_font_size_override("font_size", 24)
-	_hud_panel.add_child(_hud_text)
-	var crosshair := Control.new()
-	crosshair.name = "Crosshair"
-	crosshair.set_script(Crosshair)
-	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(crosshair)
-	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_round_cue = Label.new()
-	_round_cue.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_round_cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_round_cue.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_round_cue.add_theme_font_size_override("font_size", 22)
-	_round_cue.add_theme_stylebox_override("normal", _panel_style())
-	_round_cue.add_theme_color_override("font_color", ACCENT)
-	_hud.add_child(_round_cue)
-	_round_cue.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_round_cue.offset_left = -172
-	_round_cue.offset_right = 172
-	_round_cue.offset_top = 58
-	_round_cue.offset_bottom = 110
-	_round_cue.hide()
-	_hud.hide()
-
-func _panel_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("1b2a3a")
-	style.set_corner_radius_all(16)
-	style.content_margin_left = 16
-	style.content_margin_right = 16
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	return style
-
-func _clear_screen(title: String, description: String) -> void:
-	for child in _body.get_children():
-		_body.remove_child(child)
-		child.queue_free()
-	_hud.hide()
-	_screen.show()
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	_label(title, 40)
-	_label(description, 22)
-
-func _label(text: String, size: int = 22, color: Color = Color.WHITE) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.custom_minimum_size.x = 900
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
-	_body.add_child(label)
-	return label
-
-func _buttons() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
-	_body.add_child(row)
-	return row
-
-func _button(row: HBoxContainer, text: String, action: Callable, primary: bool = false) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.custom_minimum_size = Vector2(0, 52)
-	button.add_theme_font_size_override("font_size", 22)
-	if primary:
-		button.add_theme_color_override("font_color", ACCENT)
-	button.pressed.connect(action)
-	row.add_child(button)
-	return button
+# --- Setup ----------------------------------------------------------------------------
 
 func _show_setup(message: String = "") -> void:
 	_clear_round()
 	_phase = Phase.SETUP
 	_baseline = _saved_speed()
-	_clear_screen("Which turn speed helps you aim?", "Each round changes how fast the camera turns when you move the right stick. Try to hit %d targets quickly, with as few misses as you can." % Benchmark.TARGET_COUNT)
+	_clear_screen("Controller sensitivity", "Finds your baseline curve: how fast to aim left/right and up/down at full tilt and near the center of the stick, and how fast to turn at full tilt, for moving around and snapping to things. Each speed homes in round by round. About 7 minutes. Afterwards, the Controller Aim Test fine-tunes the curve for hitting targets.")
 	var rates := SaveManager.get_controller_rates()
-	_label("Your saved speed     %.1f°/s left/right    •    %.1f°/s up/down" % [rates.x, rates.y], 24, ACCENT)
+	_label("Your saved settings     %.1f°/s left/right (%s)    •    %.1f°/s up/down (%s)" % [
+		rates.x, Benchmark.curve_name(SaveManager.get_controller_curve()), rates.y, Benchmark.curve_name(SaveManager.get_controller_vertical_curve())], 24, ACCENT)
 	_label("°/s means degrees per second. " + Benchmark.turn_around_hint(rates.x), 22)
-	_label("Shoot with RT/R2. Try your saved speed and up to two others. The next round starts after %d hits or %d seconds." % [Benchmark.TARGET_COUNT, int(Benchmark.ROUND_TIMEOUT)], 22)
-	var row := _buttons()
-	_device_picker = OptionButton.new()
-	_device_picker.custom_minimum_size = Vector2(460, 48)
-	_device_picker.add_theme_font_size_override("font_size", 22)
-	row.add_child(_device_picker)
+	_label("Shoot with RT/R2. Targets that aren't hit in %d seconds move on. Pause any time with Esc / Back." % int(Curves.TARGET_TIMEOUT), 22)
+	_add_device_picker()
+	var style_row := _buttons()
+	var style_label := Label.new()
+	style_label.text = "How you turn"
+	style_label.add_theme_font_size_override("font_size", 22)
+	style_row.add_child(style_label)
+	_style_picker = OptionButton.new()
+	_style_picker.custom_minimum_size = Vector2(300, 48)
+	_style_picker.add_theme_font_size_override("font_size", 22)
+	for style: String in Curves.STYLES:
+		_style_picker.add_item(Curves.STYLE_NAMES[style])
+		if style == _style:
+			_style_picker.select(_style_picker.item_count - 1)
+	_style_picker.item_selected.connect(_on_style_selected)
+	style_row.add_child(_style_picker)
+	_style_hint = _label("", 20, MUTED)
+	_on_style_selected(_style_picker.selected)
 	var actions := _buttons()
-	_start_button = _button(actions, "Start comparison", _begin_session, true)
+	_start_button = _button(actions, "Start calibration", _begin_session, true)
+	_button(actions, "Fine-tune manually", _open_live_range.bind({}, "Back to setup"))
 	_button(actions, "Back to menu", _back)
 	var manual_hint := _label("Set the left/right speed yourself. Up/down speed scales with it.", 20)
 	var manual_row := _buttons()
@@ -205,28 +136,20 @@ func _show_setup(message: String = "") -> void:
 		manual_row.visible = not manual_row.visible
 		manual_hint.visible = manual_row.visible)
 	manual_toggle.toggle_mode = true
-	var saved: Variant = SaveManager.settings.get_data("controls", "sensitivity_profile", {})
-	if saved is Dictionary and saved.get("method") == "quick_comparison" and saved.has("original_vertical_speed"):
-		_button(_buttons(), "Export saved comparison", _export_saved_comparison.bind(saved))
 	_status = _label(message, 20, ACCENT)
+	if "Aim Test" in message:
+		_button(_buttons(), "Continue to Controller Aim Test", _go_to_aim_test, true).grab_focus()
 	_refresh_controllers()
-	if not _start_button.disabled:
+	if not _start_button.disabled and not "Aim Test" in message:
 		_start_button.grab_focus()
 
-func _refresh_controllers() -> void:
-	if _phase != Phase.SETUP or not is_instance_valid(_device_picker):
-		return
-	var selected := _device_picker.get_selected_id()
-	_device_picker.clear()
-	var devices := Input.get_connected_joypads()
-	for id in devices:
-		_device_picker.add_item(Input.get_joy_name(id), id)
-		if id == selected:
-			_device_picker.select(_device_picker.item_count - 1)
-	_start_button.disabled = devices.is_empty()
-	if devices.is_empty():
-		_device_picker.add_item("Connect a controller to start", -1)
-	_status.visible = not _status.text.is_empty()
+func _on_style_selected(index: int) -> void:
+	_style = Curves.STYLES.keys()[clampi(index, 0, Curves.STYLES.size() - 1)]
+	_style_hint.text = {
+		"precise": "Precise: steady and deliberate. Turns rarely carry past where you meant to stop (about 1 in 10).",
+		"balanced": "Balanced: quick turns that carry past now and then (about 1 in 5).",
+		"fast": "Fast: movement shooters and high-level play. Turn as fast as you can still stop, carrying past about 1 in 3 times.",
+	}[_style]
 
 func _save_manual() -> void:
 	_manual_speed.apply()
@@ -243,340 +166,435 @@ func _save_setup_speed(speed: float) -> void:
 		return
 	_show_setup("Saved %.1f°/s for Play." % speed)
 
-func _begin_session() -> void:
-	if Input.get_connected_joypads().is_empty():
-		_refresh_controllers()
-		return
-	_device = _device_picker.get_selected_id()
-	if not Input.get_connected_joypads().has(_device):
-		return
-	_device_name = Input.get_joy_name(_device)
-	_device_guid = Input.get_joy_guid(_device)
-	_start_comparison()
+func _go_to_aim_test() -> void:
+	_clear_round()
+	get_tree().change_scene_to_file(AIM_TEST_PATH)
 
-func _start_comparison() -> void:
+func _begin_session() -> void:
+	if not _pick_device():
+		return
+	SaveManager.save_controller_turn_style(_style)
+	_start_calibration()
+
+func _start_calibration() -> void:
 	_baseline_rates = SaveManager.get_controller_rates()
 	_baseline = _baseline_rates.x
 	_trial_curve = SaveManager.get_controller_curve()
-	_session_seed = randi_range(1, 100000000)
+	_trial_vertical_curve = SaveManager.get_controller_vertical_curve()
+	_history = SaveManager.get_calibration_history(_device_guid)
 	_search_results.clear()
 	_curve_trial_samples.clear()
 	_recommendation = {}
-	_speeds = Benchmark.candidates(_baseline)
-	_speeds.shuffle()
+	_search_x = Curves.new_search(START_SPEED.x, SPEED_LIMITS.x, SPEED_LIMITS.y, Curves.SPEED_ROUNDS, Curves.SPEED_GAIN)
+	_search_y = Curves.new_search(START_SPEED.y, SPEED_LIMITS.x, SPEED_LIMITS.y, Curves.SPEED_ROUNDS, Curves.SPEED_GAIN)
+	for axis in 2:
+		var shape := Curves.new_search(Curves.center_ratio(Curves.START_EXPONENT), Curves.center_ratio(Curves.EXPONENT_LIMITS.y),
+			Curves.center_ratio(Curves.EXPONENT_LIMITS.x), Curves.SPEED_ROUNDS, Curves.FINE_GAIN)
+		if axis == 0:
+			_search_fine_x = shape
+		else:
+			_search_fine_y = shape
+	_search_turn = {}
+	_last_change = ""
+	_queue.clear()
 	_index = 0
-	_start_round()
+	_step = Step.WARMUP
+	var start_curve := Benchmark.shape_curve(Curves.START_EXPONENT)
+	_queue.append(_new_round(Step.WARMUP, START_SPEED, start_curve, start_curve, WARMUP_ROUND, SEED + 1, "Warm-up"))
+	_brief()
 
-func _start_round() -> void:
-	if not _selected_controller_connected():
-		_interrupt("Controller disconnected. Reconnect it and restart calibration so the comparison stays consistent.")
-		return
+# --- Plan -------------------------------------------------------------------------------
+
+## The curve shape (exponent) the searches point to now, per axis
+func _exponents(results: bool = false) -> Vector2:
+	if results:
+		return Vector2(Curves.exponent_of_ratio(Curves.search_result(_search_fine_x)), Curves.exponent_of_ratio(Curves.search_result(_search_fine_y)))
+	return Vector2(Curves.exponent_of_ratio(_search_fine_x.speed), Curves.exponent_of_ratio(_search_fine_y.speed))
+
+## Quarter-stick speed per round of a speed search and its curve search
+func _quarter_speeds(search: Dictionary, shape: Dictionary) -> Array:
+	var speeds := []
+	for i in mini(search.speeds.size(), shape.speeds.size()):
+		speeds.append(Curves.fine_speed(float(search.speeds[i]), Curves.exponent_of_ratio(float(shape.speeds[i]))))
+	return speeds
+
+func _speed_round() -> Dictionary:
+	var rates := Vector2(_search_x.speed, _search_y.speed)
+	var shape := _exponents()
+	var cue := "Left/right %d°/s, center %d°/s  ·  Up/down %d°/s, center %d°/s" % [
+		roundi(rates.x), roundi(Curves.fine_speed(rates.x, shape.x)), roundi(rates.y), roundi(Curves.fine_speed(rates.y, shape.y))]
+	if not _last_change.is_empty():
+		cue += "\n" + _last_change
+	return _new_round(Step.SPEED, rates, Benchmark.shape_curve(shape.x), Benchmark.shape_curve(shape.y), SPEED_ROUND, SEED + 100 + _index, cue)
+
+func _turn_round() -> Dictionary:
+	var shape := _exponents(true)
+	var general := Curves.general_curve(Curves.search_result(_search_x), _search_turn.speed, shape.x)
+	var targets := []
+	for t in TURNS_PER_ROUND:
+		targets.append([Curves.TURN, Stage.Direction.ANY, TURN_AREA_RADIUS])
+	var cue := "Turns  ·  full tilt %d°/s" % roundi(general.rate)
+	if not _last_change.is_empty():
+		cue += "\n" + _last_change
+	return _new_round(Step.TURN, Vector2(general.rate, Curves.search_result(_search_y)), general.curve, Benchmark.shape_curve(shape.y),
+		targets, SEED + 200 + _index, cue)
+
+func _brief() -> void:
 	_clear_round()
-	Global.current_scenario = Global.calibrations["aim_test"].duplicate(true)
-	var speed := _speeds[_index]
-	var cue := "Your saved speed"
-	if not is_equal_approx(speed, _baseline):
-		cue = "↑ Faster than saved" if speed > _baseline else "↓ Slower than saved"
-	_round_cue.text = "%s   ·   %.1f°/s" % [cue, speed]
-	_round_cue.modulate.a = 1.0
-	_round_cue.show()
-	_scenario = AIM_SCENE.instantiate()
-	# This flow supplies its own instructions, timer, and results.
-	var old_hud := _scenario.get_node("CalibrationHUD")
-	_scenario.remove_child(old_hud)
-	old_hud.free()
-	_spawner = _scenario.get_node("CalibrationTargetSpawner")
-	_spawner.sequence_seed = _session_seed
-	for i in range(_spawner.stages.size()):
-		_spawner.stages[i] = _spawner.stages[i].duplicate()
-		_spawner.stages[i].hits_required = Benchmark.HITS_PER_STAGE
-		_spawner.stages[i].target_radius = maxf(_spawner.stages[i].target_radius,
-			_spawner.stages[i].target_distance * Benchmark.TARGET_RADIUS_RATIO)
-	_spawner.finished.connect(_on_finished)
-	_spawner.ui_areas_provider = _covered_areas
-	_scenario.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(_scenario)
-	_scenario.initialize()
-	_player = _scenario.get_player()
-	_player.controller_only = true
-	_player.controller_device = _device
-	_player.preview_rates = _baseline_rates
-	_player.preview_curve = _trial_curve
-	_player.controller_sensitivity_override = _speeds[_index]
-	_player.start_curve_recording()
-	_player.shooted.connect(_on_shot)
-	_scenario.target_hitted.connect(_on_hit)
-	_scenario.target_zone_hitted.connect(_on_zone_hit)
-	_elapsed = 0
-	_last_hit_time = 0
-	_shots = 0
-	_hits = 0
-	_critical_hits = 0
-	_general_hits = 0
-	_times.clear()
-	_phase = Phase.RUNNING
-	_round_active = true
-	_screen.hide()
-	_hud.show()
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-	_update_hud()
+	_phase = Phase.BRIEFING
+	var texts := {
+		Step.WARMUP: "A few snaps left/right and up/down, and two turns to targets behind you: follow the arrow. Not scored.",
+		Step.SPEED: "Snap to each target and hit it: some straight left or right, some straight up or down, some small moves near the crosshair. After each round, each axis's full-tilt speed and its speed near the center of the stick move toward what suits you, a little less each time, until they settle. Together they shape your curve, which updates as you go. Each round's speeds show as it starts.",
+		Step.TURN: "Targets appear out of view, around you. Follow the arrow, turn to the target and stop on it; the targets are big, since this is about turning, not precise aim. Full tilt left/right gets faster or slower each round until your turns carry past about as often as your turning style allows.",
+	}
+	_clear_screen(STEP_TITLES[_step], texts[_step])
+	var actions := _buttons()
+	_button(actions, "Continue", _continue, true).grab_focus()
+	_button(actions, "Cancel calibration", _cancel)
 
-func _covered_areas() -> Array[Rect2]:
-	var areas: Array[Rect2] = [_hud_panel.get_global_rect().grow(16)]
-	if _round_cue.visible:
-		areas.append(_round_cue.get_global_rect().grow(16))
-	return areas
-
-func _process(delta: float) -> void:
-	if _phase != Phase.RUNNING or not _round_active:
-		return
-	_elapsed = minf(_elapsed + delta, Benchmark.ROUND_TIMEOUT)
-	_update_hud()
-	if _elapsed >= Benchmark.ROUND_TIMEOUT:
-		_on_finished()
-
-func _update_hud() -> void:
-	var speed := _speeds[_index]
-	_round_cue.modulate.a = 1.0 - clampf((_elapsed - CUE_HOLD) / CUE_FADE, 0.0, 1.0)
-	_round_cue.visible = _elapsed < CUE_HOLD + CUE_FADE
-	var remaining := ceili(Benchmark.ROUND_TIMEOUT - _elapsed)
-	_hud_text.text = "Round %d of %d   •   %s\nLeft/right %.1f°/s\n%d/%d targets hit   •   %d s left\nCritical %d   •   General %d\nEsc / Back to pause" % [
-		_index + 1, _speeds.size(), _speed_label(speed), speed, _hits, Benchmark.TARGET_COUNT, remaining, _critical_hits, _general_hits]
-
-func _speed_label(speed: float) -> String:
-	if is_equal_approx(speed, _baseline):
-		return "Your saved speed"
-	return "Faster turn" if speed > _baseline else "Slower turn"
-
-func _on_shot() -> void:
-	if _round_active and _phase == Phase.RUNNING:
-		_shots += 1
-
-func _on_hit() -> void:
-	if _round_active and _phase == Phase.RUNNING:
-		_hits += 1
-		_times.append(_elapsed - _last_hit_time)
-		_last_hit_time = _elapsed
-
-func _on_zone_hit(zone: StringName) -> void:
-	if _round_active and _phase == Phase.RUNNING:
-		if zone == &"critical":
-			_critical_hits += 1
-		elif zone == &"general":
-			_general_hits += 1
-
-func _on_finished() -> void:
-	if not _round_active:
-		return
-	_round_active = false
-	_finish_round.call_deferred()
-
-func _finish_round() -> void:
-	if _phase != Phase.RUNNING:
-		return
-
-	var speed := _speeds[_index]
-	_curve_trial_samples.append({"speed": speed, "samples": _player.stop_curve_recording()})
-	var result := Benchmark.result(speed, _elapsed, _shots, _hits, _times, _device_name, _device_guid)
-	# Kept with each round (and in the saved profile and export) so later tuning
-	# can look at hit quality, not only time and misses
-	result["critical_hits"] = _critical_hits
-	result["general_hits"] = _general_hits
-	_search_results.append(result)
-	_clear_round()
-	_index += 1
-	if _index < _speeds.size():
+func _continue() -> void:
+	if _phase == Phase.BRIEFING and not _queue.is_empty():
 		_start_round()
-		return
-	_recommendation = Benchmark.choose(_search_results, _baseline)
-	if not _recommendation.is_empty() and is_equal_approx(_recommendation.speed, _baseline):
-		_recommendation = {}
+
+func _hud_lines() -> String:
+	match int(_round.step):
+		Step.SPEED:
+			var shape := _exponents()
+			return "%s   •   Round %d\nLeft/right %d°/s, quarter stick %d°/s (next step ~%d%%)\nUp/down %d°/s, quarter stick %d°/s (next step ~%d%%)" % [
+				STEP_TITLES[_step], _search_x.signals.size() + 1, roundi(_round.rates.x), roundi(Curves.fine_speed(_round.rates.x, shape.x)),
+				roundi(100.0 * maxf(Curves.search_step_size(_search_x), Curves.search_step_size(_search_fine_x))),
+				roundi(_round.rates.y), roundi(Curves.fine_speed(_round.rates.y, shape.y)),
+				roundi(100.0 * maxf(Curves.search_step_size(_search_y), Curves.search_step_size(_search_fine_y)))]
+		Step.TURN:
+			return "%s   •   Round %d\nFull tilt %d°/s (next step ~%d%%)" % [STEP_TITLES[_step], _search_turn.signals.size() + 1,
+				roundi(_round.rates.x), roundi(100.0 * Curves.search_step_size(_search_turn))]
+	return STEP_TITLES[_step]
+
+## The left/right speed this round is played at, as the HUD shows it
+func _speed_label() -> String:
+	return "Left/right %d°/s" % roundi(_round.rates.x)
+
+# --- After each round -------------------------------------------------------------------
+
+func _round_finished(trial: Dictionary) -> void:
+	if trial.step != Step.WARMUP:
+		_search_results.append(trial.result)
+	match _step:
+		Step.WARMUP:
+			_step = Step.SPEED
+			_queue.append(_speed_round())
+			_brief()
+		Step.SPEED:
+			_update_speeds(trial)
+			if not (_search_x.done and _search_y.done and _search_fine_x.done and _search_fine_y.done):
+				_queue.append(_speed_round())
+				_start_round()
+				return
+			if _hit_share(_trials(Step.SPEED)) < 0.5:
+				_recommendation = {}
+				_show_results()
+				return
+			_step = Step.TURN
+			var aim := Curves.search_result(_search_x)
+			_search_turn = Curves.new_search(minf(aim * 2.0, SPEED_LIMITS.y), aim, SPEED_LIMITS.y, Curves.TURN_ROUNDS, Curves.TURN_GAIN)
+			_last_change = ""
+			_queue.append(_turn_round())
+			_brief()
+		Step.TURN:
+			var counts := Curves.turn_counts(trial.targets)
+			var before: float = _search_turn.speed
+			_search_turn = Curves.search_step(_search_turn, Curves.turn_signal(counts, _style))
+			trial["turns"] = counts
+			_last_change = "Last round: %d of %d turns carried past → %s" % [counts.over, counts.turns, _move_text(before, _search_turn.speed)]
+			if not _search_turn.done:
+				_queue.append(_turn_round())
+				_start_round()
+				return
+			_finish_calibration()
+
+func _update_speeds(trial: Dictionary) -> void:
+	var changes := []
+	for axis in 2:
+		var name: String = "Left/right" if axis == 0 else "Up/down"
+		var search: Dictionary = _search_x if axis == 0 else _search_y
+		var counts := Curves.snap_counts(trial.targets, axis)
+		trial["snaps_x" if axis == 0 else "snaps_y"] = counts
+		var parts := []
+		if not search.done:
+			var before: float = search.speed
+			search = Curves.search_step(search, Curves.snap_signal(counts))
+			parts.append("%s (%s)" % [_move_text(before, search.speed), _snap_text(counts)])
+		var fine_search: Dictionary = _search_fine_x if axis == 0 else _search_fine_y
+		var fine := Curves.fine_counts(trial.targets, axis)
+		trial["fine_x" if axis == 0 else "fine_y"] = fine
+		if not fine_search.done:
+			var before: float = fine_search.speed
+			fine_search = Curves.search_step(fine_search, Curves.fine_signal(fine))
+			parts.append("center %s (%s)" % [_move_text(before, fine_search.speed), _fine_text(fine)])
+		if not parts.is_empty():
+			changes.append("%s %s" % [name, ", ".join(parts)])
+		if axis == 0:
+			_search_x = search
+			_search_fine_x = fine_search
+		else:
+			_search_y = search
+			_search_fine_y = fine_search
+	_last_change = "Last round: " + "\n".join(changes) if not changes.is_empty() else ""
+
+func _fine_text(counts: Dictionary) -> String:
+	if int(counts.get("count", 0)) == 0:
+		return "nothing to go on"
+	var parts := []
+	for key in ["past", "short", "hard"]:
+		if int(counts.get(key, 0)) > 0:
+			parts.append("%d %s" % [counts[key], {"past": "past", "short": "short", "hard": "hard push"}[key] + ("es" if key == "hard" and int(counts[key]) > 1 else "")])
+	return ("%s of %d small" % [", ".join(parts), counts.count]) if not parts.is_empty() else "%d small, all landed" % counts.count
+
+func _move_text(before: float, after: float) -> String:
+	if absf(after / before - 1.0) < 0.005:
+		return "held"
+	return "%s %d%%" % ["↑" if after > before else "↓", roundi(absf(after / before - 1.0) * 100.0)]
+
+func _snap_text(counts: Dictionary) -> String:
+	var parts := []
+	if counts.get("over", 0) > 0:
+		parts.append("%d overshot" % counts.over)
+	if counts.get("pinned", 0) > 0:
+		parts.append("%d held at full tilt" % counts.pinned)
+	if parts.is_empty():
+		return "all clean" if counts.get("clean", 0) > 0 else "nothing to go on"
+	return ", ".join(parts)
+
+func _trials(step: Step) -> Array:
+	return _curve_trial_samples.filter(func(trial: Dictionary) -> bool: return trial.step == step)
+
+func _finish_calibration() -> void:
+	var aim := Curves.search_result(_search_x)
+	var vertical := snappedf(Curves.search_result(_search_y), 1.0)
+	var turn := Curves.search_result(_search_turn)
+	var shape := _exponents(true)
+	var general := Curves.general_curve(aim, turn, shape.x)
+	var vertical_setup := Curves.axis_curve(vertical, shape.y)
+	_recommendation = {
+		"rates": Vector2(general.rate, vertical_setup.rate),
+		"curve": general.curve, "vertical_curve": vertical_setup.curve, "exponents": shape,
+		"aim_speed": snappedf(aim, 1.0), "vertical_speed": vertical, "turn_speed": general.rate, "style": _style,
+		"fine_speeds": Vector2(Curves.fine_speed(aim, shape.x), Curves.fine_speed(vertical, shape.y)),
+	}
+	var run := {"plan": Curves.PLAN, "created_at": Time.get_datetime_string_from_system(true),
+		"aim_speed": _recommendation.aim_speed, "vertical_speed": vertical, "turn_speed": general.rate, "style": _style,
+		"exponent_x": shape.x, "exponent_y": shape.y}
+	var err := SaveManager.add_calibration_run(_device_guid, run)
+	if err != OK:
+		push_warning("Could not keep this calibration run (%s)." % error_string(err))
 	_show_results()
 
+# --- Results ----------------------------------------------------------------------------
+
 func _show_results(save_error: String = "") -> void:
+	_clear_round()
 	_phase = Phase.RESULTS
-	var title := "Keep your saved speed · %.1f°/s" % _baseline
-	if not _recommendation.is_empty():
-		title = "Try %.1f°/s in Play" % float(_recommendation.speed)
-	_clear_screen(title, _result_explanation())
-	var table := GridContainer.new()
-	table.columns = 6
-	table.add_theme_constant_override("h_separation", 32)
-	table.add_theme_constant_override("v_separation", 10)
-	_body.add_child(table)
-	_result_row(table, ["Turn speed", "Round time", "Misses", "Time + miss penalty", "Critical", "General"], ACCENT)
-	var critical_total := 0
-	var general_total := 0
-	for entry in _search_results:
-		var setting := "%s  ·  %.1f°/s" % [_speed_label(entry.speed), entry.speed]
-		var misses := int(entry.shots) - int(entry.hits)
-		var time := "%.2f s" % entry.seconds if entry.valid else "Timed out (%d/%d hits)" % [entry.hits, Benchmark.TARGET_COUNT]
-		var score := "%.2f s" % Benchmark.adjusted_seconds(entry) if entry.valid else "—"
-		var critical := int(entry.get("critical_hits", 0))
-		var general := int(entry.get("general_hits", 0))
-		critical_total += critical
-		general_total += general
-		_result_row(table, [setting, time, str(misses), score, str(critical), str(general)])
-	if critical_total + general_total > 0:
-		_label("All rounds: %d critical hits (%d%%)   •   %d general hits" % [critical_total, roundi(100.0 * critical_total / (critical_total + general_total)), general_total], 20)
-	if not save_error.is_empty():
-		_label(save_error, 20, ACCENT)
-	var actions := _buttons()
-	if not _recommendation.is_empty():
-		_button(actions, "Apply recommendation", _apply_recommendation, true).grab_focus()
-	else:
-		_button(actions, "Keep current", _back, true).grab_focus()
-	if not _recommendation.is_empty():
-		_button(actions, "Keep current", _back)
-	_button(actions, "Adjust or retry", _show_setup)
-	_button(actions, "Export results", _export_results)
-
-func _result_row(table: GridContainer, values: Array, color: Color = Color.WHITE) -> void:
-	for value: String in values:
-		var cell := Label.new()
-		cell.text = value
-		cell.add_theme_font_size_override("font_size", 22)
-		cell.add_theme_color_override("font_color", color)
-		table.add_child(cell)
-
-func _result_explanation() -> String:
-	var saved_round: Dictionary = {}
-	var alternative: Dictionary = {}
-	for entry in _search_results:
-		if is_equal_approx(entry.speed, _baseline):
-			saved_round = entry
-		elif entry.valid and (alternative.is_empty() or Benchmark.adjusted_seconds(entry) < Benchmark.adjusted_seconds(alternative)):
-			alternative = entry
-	if not saved_round.get("valid", false):
-		return "Time ran out at your saved speed after %d of %d targets. A finished round gives the other speeds a time to beat." % [saved_round.get("hits", 0), Benchmark.TARGET_COUNT]
-	if alternative.is_empty():
-		return "You hit all %d targets in %.2f s at your saved speed. The other rounds ran out of time." % [saved_round.hits, saved_round.seconds]
-	var trial := alternative if _recommendation.is_empty() else _recommendation
-	var difference_hundredths := roundi(float(trial.seconds) * 100) - roundi(float(saved_round.seconds) * 100)
-	var pace := "took the same time"
-	if difference_hundredths != 0:
-		pace = "finished %.2f s %s" % [absf(difference_hundredths / 100.0), "sooner" if difference_hundredths < 0 else "later"]
-	var sentence := "At %.1f°/s you %s with %s, compared with %s at your saved speed." % [
-		trial.speed, pace, _miss_text(trial), _miss_text(saved_round)]
 	if _recommendation.is_empty():
-		if int(trial.shots) > int(saved_round.shots) + Benchmark.MAX_EXTRA_SHOTS:
-			return sentence + " That's more than one extra miss, so keep your saved speed."
-		return sentence + " A new speed needs to beat your saved score by at least %d%% after the miss penalty." % roundi(Benchmark.MIN_IMPROVEMENT * 100)
-	if difference_hundredths > 0:
-		return sentence + " Fewer misses gave you the better score."
-	return sentence
+		_clear_screen("Not enough to go on", "Only %d%% of the targets were hit before their %d seconds ran out, so there isn't enough to set a baseline. Your saved settings are unchanged." % [
+			roundi(100.0 * _hit_share(_trials(Step.SPEED))), int(Curves.TARGET_TIMEOUT)])
+		var retry := _buttons()
+		_button(retry, "Keep current", _back, true).grab_focus()
+		_button(retry, "Run again", _show_setup)
+		return
+	var s := _recommendation
+	var searches := [_search_x, _search_y, _search_fine_x, _search_fine_y, _search_turn]
+	var all_settled := searches.all(func(search: Dictionary) -> bool: return search.signals.size() < int(search.max_rounds))
+	_clear_screen("Your baseline", "From %d targets. %s" % [_targets_played(),
+		"Every speed homed in and settled." if all_settled else "Every speed homed in; some stopped at their round limit."])
+	if not save_error.is_empty():
+		_notice(save_error, WARNING_COLOR)
+	_stat_cards([
+		{"label": "Left / right", "value": "%d°/s" % roundi(s.aim_speed), "color": ACCENT,
+			"note": "%s · %d°/s at quarter stick" % [_shape_name(s.exponents.x), roundi(s.fine_speeds.x)]},
+		{"label": "Up / down", "value": "%d°/s" % roundi(s.vertical_speed), "color": VERTICAL_COLOR,
+			"note": "%s · %d°/s at quarter stick" % [_shape_name(s.exponents.y), roundi(s.fine_speeds.y)]},
+		{"label": "Max turn", "value": "%d°/s" % roundi(s.turn_speed), "color": TURN_COLOR,
+			"note": "half turn in %.2f s · %s" % [180.0 / s.turn_speed, Curves.STYLE_NAMES[_style]]},
+	])
+	var previous := _previous_run()
+	if not previous.is_empty():
+		_label("Last time on this controller: %d°/s left/right · %d°/s up/down · %d°/s max turn" % [
+			roundi(previous.aim_speed), roundi(previous.vertical_speed), roundi(previous.turn_speed)], 18, MUTED)
+	_curve_plots(s.rates, [s.curve, s.vertical_curve], _baseline_rates, [_trial_curve, _trial_vertical_curve])
+	_label("Apply replaces any Aim Test curve. Next, the Controller Aim Test fine-tunes this for hitting targets.", 18, MUTED)
+	var actions := _buttons()
+	_button(actions, "Apply baseline", _apply_recommendation, true).grab_focus()
+	_button(actions, "Fine-tune", _fine_tune)
+	_button(actions, "Keep current", _back)
+	_button(actions, "Run again", _show_setup)
+	_begin_details(actions)
+	_label("How it was found", 26, ACCENT)
+	_label("Each speed started at the same place and homed in: full tilt where your snaps stopped overshooting without the stick sitting at full tilt, the center of the stick where your small moves carried past half as often as they fell short or needed a hard push.", 20)
+	var charts := HBoxContainer.new()
+	charts.add_theme_constant_override("separation", 20)
+	_container().add_child(charts)
+	for series in [[[_search_x.speeds, ACCENT, "Full tilt: left/right"], [_search_y.speeds, VERTICAL_COLOR, "up/down"]],
+			[[_quarter_speeds(_search_x, _search_fine_x), ACCENT, "Quarter stick: left/right"], [_quarter_speeds(_search_y, _search_fine_y), VERTICAL_COLOR, "up/down"]],
+			[[_search_turn.speeds, TURN_COLOR, "Max turn"]]]:
+		var chart := Control.new()
+		chart.set_script(SearchChart)
+		chart.custom_minimum_size = Vector2(304 if series.size() > 1 else 256, 220)
+		charts.add_child(chart)
+		chart.set_searches(series)
+	_label("How each speed homed in, round by round (°/s). The dashed lines are the results.", 18, MUTED)
+	_label("Left/right: %d°/s at full tilt for aiming and snapping, %d°/s at quarter stick (%s), easing into a turn boost above %d%% stick up to %d°/s at full tilt: a half turn in %.2f s." % [
+		roundi(s.aim_speed), roundi(s.fine_speeds.x), _shape_text(s.exponents.x), roundi(Curves.BOOST_START * 100), roundi(s.turn_speed), 180.0 / s.turn_speed], 20)
+	_label("Up/down: %d°/s at full tilt, %d°/s at quarter stick (%s)." % [roundi(s.vertical_speed), roundi(s.fine_speeds.y), _shape_text(s.exponents.y)], 20)
+	_label("Turning style %s: turns carried past about %s of the time at that speed." % [Curves.STYLE_NAMES[_style], {"precise": "1 in 10", "balanced": "1 in 5", "fast": "1 in 3"}[_style]], 20)
+	_label("Rounds", 26, ACCENT)
+	var table := _table(6, 280.0)
+	_result_row(table, ["Round", "L/R · U/D", "Time", "Misses", "Critical / General", "What happened"], ACCENT)
+	var number := 0
+	for trial in _curve_trial_samples:
+		if trial.step == Step.WARMUP:
+			continue
+		number += 1
+		var r: Dictionary = trial.result
+		var happened := ""
+		if trial.step == Step.SPEED:
+			happened = "L/R %s; center %s\nU/D %s; center %s" % [_snap_text(trial.get("snaps_x", {"over": 0, "pinned": 0, "clean": 0})), _fine_text(trial.get("fine_x", {})),
+				_snap_text(trial.get("snaps_y", {"over": 0, "pinned": 0, "clean": 0})), _fine_text(trial.get("fine_y", {}))]
+		else:
+			var turns: Dictionary = trial.get("turns", {"over": 0, "turns": 0})
+			happened = "%d of %d turns carried past" % [turns.over, turns.turns]
+		_result_row(table, [str(number), "%d · %d°/s" % [roundi(trial.rates.x), roundi(trial.rates.y)],
+			"%.2f s" % r.seconds, str(int(r.shots) - int(r.hits)), "%d / %d" % [r.critical_hits, r.general_hits], happened])
+	_end_details()
 
-func _miss_text(entry: Dictionary) -> String:
-	var misses := int(entry.shots) - int(entry.hits)
-	if misses == 0:
-		return "no misses"
-	return "%d %s" % [misses, "miss" if misses == 1 else "misses"]
+## A curve shape in a few words, for the cards
+func _shape_name(exponent: float) -> String:
+	if absf(exponent - 1.0) < 0.05:
+		return "Linear"
+	if absf(exponent - 2.0) < 0.05:
+		return "Precision"
+	return "curve %.2f" % exponent
 
-func _comparison_profile() -> Dictionary:
-	var speed := float(_recommendation.get("speed", _baseline))
+## Where a curve shape sits between Linear (1) and Precision (2)
+func _shape_text(exponent: float) -> String:
+	if absf(exponent - 1.0) < 0.05:
+		return "Linear"
+	if absf(exponent - 2.0) < 0.05:
+		return "Precision"
+	var where := "between Linear and Precision" if exponent > 1.0 and exponent < 2.0 else ("past Precision" if exponent > 2.0 else "a little faster than Linear near the center")
+	return "curve %.2f, %s" % [exponent, where]
+
+func _targets_played() -> int:
+	var targets := 0
+	for trial in _curve_trial_samples:
+		if trial.step != Step.WARMUP:
+			targets += trial.targets.size()
+	return targets
+
+## The run before this one on this controller (same plan), if any
+func _previous_run() -> Dictionary:
+	for i in range(_history.size() - 1, -1, -1):
+		if _history[i].get("plan") == Curves.PLAN:
+			return _history[i]
+	return {}
+
+## Everything measured, kept with the settings when they are applied
+func _calibration_profile() -> Dictionary:
+	var s := _recommendation
 	return {
 		"version": Benchmark.VERSION, "created_at": Time.get_datetime_string_from_system(true),
 		"controller_name": _device_name, "controller_guid": _device_guid,
-		"aim_stick": "right",
-		"original_speed": _baseline, "recommended_speed": speed,
-		"original_vertical_speed": _baseline_rates.y,
-		"recommended_vertical_speed": Benchmark.scale_rates(_baseline_rates, speed).y,
-		"response_curve": _trial_curve,
-		"search": _search_results.duplicate(true), "validation": [],
-		"seed": _session_seed, "validated": false, "method": "quick_comparison",
+		"aim_stick": "right", "method": "sensitivity_baseline", "plan": Curves.PLAN,
+		"original_speed": _baseline, "recommended_speed": s.rates.x,
+		"original_vertical_speed": _baseline_rates.y, "recommended_vertical_speed": s.rates.y,
+		"original_curve": _trial_curve, "original_vertical_curve": _trial_vertical_curve,
+		"response_curve": s.curve, "vertical_response_curve": s.vertical_curve,
+		"aim_speed": s.aim_speed, "vertical_speed": s.vertical_speed, "turn_speed": s.turn_speed, "turn_style": _style,
+		"exponent_x": s.exponents.x, "exponent_y": s.exponents.y, "fine_speed": s.fine_speeds.x, "vertical_fine_speed": s.fine_speeds.y,
+		"searches": {"x": _search_x.speeds, "y": _search_y.speeds, "center_x": _search_fine_x.speeds, "center_y": _search_fine_y.speeds, "turn": _search_turn.speeds},
+		"search": _search_results.duplicate(true), "seed": _session_seed, "validated": false,
 	}
 
+## Kept for when exporting moves to its new place; not reachable from a menu
 func _export_results() -> void:
-	var profile := _comparison_profile()
-	var rates := Vector2(profile.recommended_speed, profile.recommended_vertical_speed)
-	var source := "comparison_baseline" if _recommendation.is_empty() else "comparison_recommendation"
-	var record := SensitivityExport.report(rates, _trial_curve, source, profile, _curve_trial_samples)
+	var record := SensitivityExport.report(_recommendation.rates, _recommendation.curve, "calibration_suggestion", _calibration_profile(), _curve_trial_samples, _recommendation.vertical_curve)
 	_show_results(SensitivityExport.export_and_reveal(record))
 
-func _export_saved_comparison(profile: Dictionary) -> void:
-	var traces: Array = []
-	if profile.seed == _session_seed and profile.search == _search_results:
-		traces = _curve_trial_samples
-	var record := SensitivityExport.report(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), "saved", profile, traces)
-	_show_setup(SensitivityExport.export_and_reveal(record))
+## Kept for when exporting moves to its new place; not reachable from a menu
+func _export_saved_profile(profile: Dictionary) -> String:
+	var record := SensitivityExport.report(SaveManager.get_controller_rates(), SaveManager.get_controller_curve(), "saved", profile, [], SaveManager.get_controller_vertical_curve())
+	return SensitivityExport.export_and_reveal(record)
 
 func _apply_recommendation() -> void:
 	if _phase != Phase.RESULTS or _recommendation.is_empty():
 		return
-	var profile := _comparison_profile()
-	var speed := float(profile.recommended_speed)
-	var err := SaveManager.save_controller_look(Vector2(speed, profile.recommended_vertical_speed), _trial_curve, profile)
+	var s := _recommendation
+	var err := SaveManager.save_controller_look(s.rates, s.curve, _calibration_profile(), s.vertical_curve)
 	if err != OK:
-		_show_results("Could not save the recommendation (%s). You can retry Apply." % error_string(err))
+		_show_results("Could not save the baseline (%s). You can retry Apply." % error_string(err))
 		return
-	_show_setup("Applied %.1f°/s → %.1f°/s. Play and Settings → Controls now use this speed." % [_baseline, speed])
+	_show_setup("Applied %d°/s left/right (turns up to %d°/s) and %d°/s up/down. Next, the Controller Aim Test fine-tunes this curve for hitting targets." % [
+		roundi(s.aim_speed), roundi(s.turn_speed), roundi(s.rates.y)])
 
-func _unhandled_input(event: InputEvent) -> void:
-	var pause_pressed := event.is_action_pressed("esc") or (event is InputEventKey and event.is_action_pressed("ui_cancel"))
-	if _phase == Phase.RUNNING and pause_pressed:
-		_pause_round()
-		get_viewport().set_input_as_handled()
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _phase == Phase.RUNNING:
-		_pause_round()
-
-func _pause_round() -> void:
-	if not _round_active or not is_instance_valid(_scenario):
+## Opens the live range with the baseline as an unsaved draft
+func _fine_tune() -> void:
+	if _recommendation.is_empty():
 		return
-	_phase = Phase.PAUSED
-	_scenario.process_mode = Node.PROCESS_MODE_DISABLED
-	_clear_screen("Calibration paused", "Paused time does not count. Resume when you are ready to aim.")
-	var actions := _buttons()
-	_button(actions, "Resume", _resume_round, true).grab_focus()
-	_button(actions, "Cancel calibration", _cancel)
+	_open_live_range({"rates": _recommendation.rates, "curve": _recommendation.curve,
+		"vertical_curve": _recommendation.vertical_curve, "profile": _calibration_profile()}, "Back to results")
 
-func _resume_round() -> void:
-	if not _selected_controller_connected():
-		_interrupt("Reconnect the controller and restart calibration. Your saved setting is unchanged.")
-		return
-	_phase = Phase.RUNNING
-	_scenario.process_mode = Node.PROCESS_MODE_PAUSABLE
-	_screen.hide()
-	_hud.show()
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-
-func _selected_controller_connected() -> bool:
-	return Input.get_connected_joypads().has(_device)
-
-func _on_controller_changed(device: int, connected: bool) -> void:
-	if _phase == Phase.SETUP:
-		_refresh_controllers()
-	elif device == _device and not connected and _phase in [Phase.RUNNING, Phase.PAUSED]:
-		_interrupt("Controller disconnected. Reconnect it and restart calibration; no trial settings were saved.")
-
-func _interrupt(message: String) -> void:
-	_phase = Phase.INTERRUPTED
-	_clear_round()
-	_clear_screen("Calibration stopped", message)
-	var actions := _buttons()
-	_button(actions, "Return to setup", _show_setup, true).grab_focus()
-	_button(actions, "Back to menu", _back)
-
-func _clear_round() -> void:
-	_round_active = false
-	_round_cue.hide()
-
-	if is_instance_valid(_player) and _player.curve_recording_enabled:
-		_player.stop_curve_recording()
-
-	if is_instance_valid(_scenario):
-		_scenario.process_mode = Node.PROCESS_MODE_DISABLED
-		remove_child(_scenario)
-		_scenario.queue_free()
-
-	_scenario = null
-	_player = null
-	_spawner = null
+func _live_range_closed(saved: bool, previous: Phase) -> void:
+	if saved:
+		_show_setup("Saved from fine-tuning. Play and Settings → Controls now use it. Next, the Controller Aim Test fine-tunes the curve for hitting targets.")
+	elif previous == Phase.RESULTS:
+		_show_results()
+	else:
+		_show_setup()
 
 func _cancel() -> void:
 	_show_setup("Calibration cancelled. Your saved sensitivity is unchanged.")
 
-func _back() -> void:
-	_clear_round()
-	get_tree().change_scene_to_file(Global.MAIN_MENU_PATH)
+## Speeds per round for each search, drawn as lines with their results
+class SearchChart extends Control:
+	var _series: Array = []
+
+	func set_searches(series: Array) -> void:
+		_series = series.filter(func(s): return not (s[0] as Array).is_empty())
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#172333"))
+		var top := 0.0
+		var bottom := INF
+		var rounds := 1
+		for s in _series:
+			for v in s[0]:
+				top = maxf(top, float(v))
+				bottom = minf(bottom, float(v))
+			rounds = maxi(rounds, (s[0] as Array).size())
+		if top <= 0.0:
+			return
+		# Zoomed to the speeds tried, so homing in is easy to see
+		var span := maxf(top - bottom, top * 0.1)
+		bottom = maxf(bottom - span * 0.15, 0.0)
+		top += span * 0.15
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(4, 16), "%d" % roundi(top), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#5d7286"))
+		draw_string(font, Vector2(4, size.y - 4), "%d" % roundi(bottom), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#5d7286"))
+		for s in _series:
+			var speeds: Array = s[0]
+			var points := PackedVector2Array()
+			for i in speeds.size():
+				points.append(Vector2(48.0 + (size.x - 64.0) * i / maxf(rounds - 1, 1), size.y - 16.0 - (size.y - 32.0) * (float(speeds[i]) - bottom) / (top - bottom)))
+			if points.size() > 1:
+				draw_polyline(points, s[1], 2.5, true)
+			for p in points:
+				draw_circle(p, 3.5, s[1])
+			var from := speeds.size() / 2
+			var total := 0.0
+			for i in range(from, speeds.size()):
+				total += log(float(speeds[i]))
+			var result := exp(total / (speeds.size() - from))
+			var y := size.y - 16.0 - (size.y - 32.0) * (result - bottom) / (top - bottom)
+			draw_dashed_line(Vector2(48, y), Vector2(size.x - 16, y), Color(s[1], 0.6), 1.5, 8.0)
+			draw_string(font, Vector2(4, y + 5), "%d" % roundi(result), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, s[1])
+			draw_string(font, Vector2(52, 18 + 18 * _series.find(s)), s[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, s[1])

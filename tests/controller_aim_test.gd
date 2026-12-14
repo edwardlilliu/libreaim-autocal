@@ -78,8 +78,16 @@ func run() -> void:
 	viewport.size = Vector2i(1920, 1080)
 	flow._device = 12
 	flow._baseline = 180.0
-	flow._speeds.assign([180.0, 216.0])
-	flow._session_seed = 4815
+	# Two rounds of one target per zone, in the aim test's own stage order
+	var Flow: Script = load("res://modules/gameplay_manager/calibration/sensitivity_calibration.gd")
+	var targets := [["wide"], ["mid"], ["fine"]]
+	flow._queue.assign([flow._new_round(Flow.Step.SPEED, Vector2(180, 135), "linear", "linear", targets, 4815, "180"),
+		flow._new_round(Flow.Step.SPEED, Vector2(216, 162), "linear", "linear", targets, 4815, "216")])
+	flow._step = Flow.Step.SPEED
+	flow._search_x = flow.Curves.new_search(180.0, 50.0, 720.0, flow.Curves.SPEED_ROUNDS, flow.Curves.SPEED_GAIN)
+	flow._search_y = flow.Curves.new_search(135.0, 50.0, 720.0, flow.Curves.SPEED_ROUNDS, flow.Curves.SPEED_GAIN)
+	flow._search_fine_x = flow.Curves.new_search(0.5, 0.125, 1.3, flow.Curves.SPEED_ROUNDS, flow.Curves.FINE_GAIN)
+	flow._search_fine_y = flow.Curves.new_search(0.5, 0.125, 1.3, flow.Curves.SPEED_ROUNDS, flow.Curves.FINE_GAIN)
 	flow._start_round()
 	await settle()
 	flow._player._movement_enabled = false

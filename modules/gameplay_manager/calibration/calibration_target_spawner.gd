@@ -11,6 +11,9 @@ signal stage_started(index: int, stage: Resource)
 signal stage_progress(hits: int, hits_required: int)
 signal stage_completed(index: int, stage: Resource)
 signal finished ## When the last stage is completed
+signal target_spawned(target: Target) ## A new target is in play
+## The current target was removed without a hit (see [method skip_target])
+signal target_skipped
 
 # Preloaded instead of using the class name, so this script works even before
 # the editor has registered the new class
@@ -41,6 +44,16 @@ const UI_PADDING: float = 12.0
 ## Center-zone targets spawn at least this far from the crosshair, so there is
 ## always some aiming to do
 @export_range(0.0, 0.2, 0.005) var center_zone_min_offset: float = 0.03
+## Half width of the strip, centered on the crosshair, that vertical stages
+## (and half height of the strip that horizontal stages) keep their targets
+## in, as a fraction of the screen height
+@export_range(0.0, 0.2, 0.005) var axis_strip: float = 0.035
+## Turn stages place targets up to this many degrees below the horizon...
+@export_range(0.0, 45.0, 0.5, "degrees") var turn_pitch: float = 8.0
+## ...and up to this many above it
+@export_range(0.0, 45.0, 0.5, "degrees") var turn_pitch_up: float = 20.0
+## Turn targets stay within this many degrees either side of the arena's front
+@export_range(30.0, 180.0, 1.0, "degrees") var turn_arena: float = 150.0
 
 @export_group("Play area")
 ## Targets stay within this angle left or right of the direction this node
@@ -90,6 +103,28 @@ func start() -> void:
 func has_active_target() -> bool:
 	return _current_target != null
 
+## The target waiting to be shot, or null
+func get_current_target() -> Target:
+	return _current_target if is_instance_valid(_current_target) else null
+
+## Index of the stage being played
+func get_stage_index() -> int:
+	return _stage_index
+
+## Removes the current target without a hit (e.g. after a time limit) and moves
+## on exactly as a hit would, emitting [signal target_skipped] instead of
+## target_destroyed
+func skip_target() -> void:
+	if not is_instance_valid(_current_target):
+		return
+	var target := _current_target
+	_last_target_position = target.global_position
+	_has_last_target = true
+	_current_target = null
+	target.queue_free()
+	target_skipped.emit()
+	_advance()
+
 func get_stage_count() -> int:
 	return stages.size()
 
@@ -108,9 +143,12 @@ func _spawn_target() -> void:
 	target.destroyed.connect(_on_target_destroyed)
 	target.hitted.connect(_on_target_hitted)
 	target.zone_hitted.connect(_on_target_zone_hitted)
-	target.position = _get_valid_target_spawn_position()
+	var stage: Stage = stages[_stage_index]
+	target.position = _get_turn_target_position() if stage.turn_angle != Vector2.ZERO \
+		else _get_valid_target_spawn_position()
 	add_child(target)
 	_current_target = target
+	target_spawned.emit(target)
 
 func _on_target_destroyed() -> void:
 	if is_instance_valid(_current_target):
@@ -118,7 +156,10 @@ func _on_target_destroyed() -> void:
 		_has_last_target = true
 	_current_target = null
 	target_destroyed.emit()
+	_advance()
 
+## Counts the target toward the stage and spawns the next one, or moves on
+func _advance() -> void:
 	var stage: Stage = stages[_stage_index]
 	_hits_in_stage += 1
 	stage_progress.emit(_hits_in_stage, stage.hits_required)
@@ -162,6 +203,7 @@ func _get_valid_target_spawn_position() -> Vector3:
 	var best_penalty := INF
 	for _attempt: int in range(MAX_SPAWN_ATTEMPTS):
 		var point := _get_random_point_near_zone(stage.zone, screen)
+		point = _keep_to_axis(point, stage.direction, screen)
 		if not _is_point_in_zone(point, stage.zone, screen):
 			continue
 		var world_position := camera.project_ray_origin(point) \
@@ -209,6 +251,46 @@ func _get_random_point_near_zone(zone: Stage.Zone, screen: Vector2) -> Vector2:
 			return Vector2(
 				_rng.randf_range(margin, screen.x - margin),
 				_rng.randf_range(margin, screen.y - margin))
+
+## Moves a point into the strip a vertical or horizontal stage uses: straight
+## above or below the crosshair, or straight beside it
+func _keep_to_axis(point: Vector2, direction: Stage.Direction, screen: Vector2) -> Vector2:
+	var strip := axis_strip * screen.y
+	match direction:
+		Stage.Direction.VERTICAL:
+			point.x = screen.x / 2.0 + _rng.randf_range(-strip, strip)
+			# Most zones are wider than tall: draw the height again over the
+			# full screen so vertical stages don't only find the narrow middle
+			point.y = _rng.randf_range(0.0, screen.y)
+		Stage.Direction.HORIZONTAL:
+			point.y = screen.y / 2.0 + _rng.randf_range(-strip, strip)
+	return point
+
+## Turn stages: a spot out of view, the stage's turn angle to the left or
+## right of where the player looks, at a varied height. Spots stay within
+## turn_arena degrees of the arena's front (the spawner's forward), so turns
+## go back and forth around the arena instead of round and round.
+func _get_turn_target_position() -> Vector3:
+	var stage: Stage = stages[_stage_index]
+	var camera := get_viewport().get_camera_3d()
+	var origin := global_position if camera == null else camera.global_position
+	var forward := Vector3.FORWARD if camera == null else -camera.global_basis.z
+	var heading := atan2(-forward.x, -forward.z)
+	var front_direction := -global_basis.z
+	var front := atan2(-front_direction.x, -front_direction.z)
+	var low := minf(stage.turn_angle.x, stage.turn_angle.y)
+	var high := maxf(stage.turn_angle.x, stage.turn_angle.y)
+	var turn := deg_to_rad(_rng.randf_range(low, high)) * (1.0 if _rng.randf() < 0.5 else -1.0)
+	var target_heading := heading + turn
+	for _attempt in 64:
+		var candidate := front + deg_to_rad(_rng.randf_range(-turn_arena, turn_arena))
+		var away := absf(rad_to_deg(wrapf(candidate - heading, -PI, PI)))
+		if away >= low and away <= high:
+			target_heading = candidate
+			break
+	var pitch := deg_to_rad(_rng.randf_range(-turn_pitch, turn_pitch_up))
+	var direction := Vector3(-sin(target_heading) * cos(pitch), sin(pitch), -cos(target_heading) * cos(pitch))
+	return to_local(origin + direction * stage.target_distance)
 
 func _is_point_in_zone(point: Vector2, zone: Stage.Zone, screen: Vector2) -> bool:
 	var edge_distance := _get_edge_distance(point, screen)

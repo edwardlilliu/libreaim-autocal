@@ -89,38 +89,43 @@ theme_override_colors/font_color = Color(0.66, 0.90, 0.81, 1)
 autowrap_mode = 3
 text = "Right stick to aim • RT/R2 to shoot\nD-pad ↑↓ selects • ←→ adjusts"
 
-[node name="Actions" type="HBoxContainer" parent="HUD/Panel/Body"]
-theme_override_constants/separation = 12
-
-[node name="Save" type="Button" parent="HUD/Panel/Body/Actions"]
-unique_name_in_owner = true
-text = "Save (A / ×)"
-
-[node name="Discard" type="Button" parent="HUD/Panel/Body/Actions"]
-unique_name_in_owner = true
-text = "Discard (B / ○)"
-
-[node name="ExportLook" type="Button" parent="HUD/Panel/Body/Actions"]
-unique_name_in_owner = true
-text = "Export saved (Y)"
-
 [node name="CompareBar" type="PanelContainer" parent="HUD"]
 unique_name_in_owner = true
-visible = false
 anchor_left = 0.5
 anchor_right = 0.5
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = -298.0
-offset_right = 298.0
-offset_top = -140.0
-offset_bottom = -32.0
+offset_left = -380.0
+offset_right = 380.0
+offset_top = -196.0
+offset_bottom = -28.0
+grow_horizontal = 2
+grow_vertical = 0
 mouse_filter = 2
+theme = SubResource("ConfirmationTheme")
 theme_override_styles/panel = SubResource("PanelStyle")
 
 [node name="Body" type="VBoxContainer" parent="HUD/CompareBar"]
 mouse_filter = 2
 alignment = 1
+theme_override_constants/separation = 10
+
+[node name="Actions" type="HBoxContainer" parent="HUD/CompareBar/Body"]
+alignment = 1
+theme_override_constants/separation = 16
+
+[node name="Save" type="Button" parent="HUD/CompareBar/Body/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 56)
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.66, 0.90, 0.81, 1)
+text = "Apply (A / ×)"
+
+[node name="Discard" type="Button" parent="HUD/CompareBar/Body/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 56)
+theme_override_font_sizes/font_size = 24
+text = "Cancel (B / ○)"
 
 [node name="ActiveLook" type="Label" parent="HUD/CompareBar/Body"]
 unique_name_in_owner = true
@@ -198,10 +203,6 @@ theme_override_constants/separation = 12
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 42)
 text = "Keep tuning"
-
-[node name="ExportSaved" type="Button" parent="HUD/Confirmation/Center/Card/Body/Actions"]
-unique_name_in_owner = true
-text = "Export saved (Y)"
 
 [node name="Finish" type="Button" parent="HUD/Confirmation/Center/Card/Body/Actions"]
 unique_name_in_owner = true

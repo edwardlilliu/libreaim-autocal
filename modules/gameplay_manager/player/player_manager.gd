@@ -32,8 +32,13 @@ var controller_only: bool = false
 var controller_device: int = -1
 var _saved_rates := Vector2.ONE * 180.0
 var _saved_curve := "linear"
+var _saved_vertical_curve := "linear"
 var preview_rates := Vector2.ZERO
+## Temporary left/right and up/down curves (empty: the saved ones). An empty
+## [member preview_vertical_curve] with a preview_curve set uses preview_curve
+## for both axes.
 var preview_curve := ""
+var preview_vertical_curve := ""
 var controller_sensitivity_override: float = -1.0
 ## Temporary deadzone profile for controller_only mode. When empty, the saved
 ## profile for that controller is used, as in normal Play.
@@ -42,12 +47,15 @@ var controller_deadzone_profile: Dictionary = {}
 var curve_recording_enabled: bool = false
 var curve_samples: Array[Dictionary] = []
 var _curve_recording_start_usec: int = 0
+## Seconds of play since recording started (pauses excluded)
+var _curve_recording_clock: float = 0.0
 
 func _ready() -> void:
 	_camera.fov = SaveManager.settings.get_data("video", "fov")
 	_mouse_sensitivity = _get_mouse_sensitivity()
 	_saved_rates = SaveManager.get_controller_rates()
 	_saved_curve = SaveManager.get_controller_curve()
+	_saved_vertical_curve = SaveManager.get_controller_vertical_curve()
 	SaveManager.settings.data_updated.connect(_on_settings_data_updated)
 	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 
@@ -132,9 +140,10 @@ func _on_settings_data_updated(category: String, id: String, value: Variant) -> 
 	if category == "controls" and id in ["sensitivity", "sensitivity_game", "sensitivity_game_value"]:
 		_mouse_sensitivity = _get_mouse_sensitivity()
 
-	if category == "controls" and id in ["controller_sensitivity", "controller_vertical_sensitivity", "controller_response_curve"]:
+	if category == "controls" and id in ["controller_sensitivity", "controller_vertical_sensitivity", "controller_response_curve", "controller_vertical_response_curve"]:
 		_saved_rates = SaveManager.get_controller_rates()
 		_saved_curve = SaveManager.get_controller_curve()
+		_saved_vertical_curve = SaveManager.get_controller_vertical_curve()
 
 func _get_mouse_sensitivity() -> float:
 	var user_sensitivity: float = SaveManager.settings.get_data("controls", "sensitivity")
@@ -143,7 +152,9 @@ func _get_mouse_sensitivity() -> float:
 
 func _handle_joypad_rotation(delta: float) -> void:
 	var curve := _saved_curve if preview_curve.is_empty() else preview_curve
-	var joypad_dir := SaveManager.Sensitivity.response(_get_controller_look(), curve)
+	var vertical_curve := _saved_vertical_curve if preview_curve.is_empty() else preview_vertical_curve
+	var look := _get_controller_look()
+	var joypad_dir := SaveManager.Sensitivity.response(look, curve, vertical_curve)
 	var rates := preview_rates if preview_rates != Vector2.ZERO else _saved_rates
 	if controller_sensitivity_override > 0:
 		rates = SaveManager.Sensitivity.scale_rates(rates, controller_sensitivity_override)
@@ -157,11 +168,16 @@ func _handle_joypad_rotation(delta: float) -> void:
 
 	if curve_recording_enabled and controller_only:
 		var raw_input := _read_controller_stick(controller_device)
+		_curve_recording_clock += delta
 
 		curve_samples.append({
 			"time": float(Time.get_ticks_usec() - _curve_recording_start_usec) / 1000000.0,
+			"play_time": _curve_recording_clock,
+			"delta": delta,
 			"raw_x": raw_input.x,
 			"raw_y": raw_input.y,
+			"look_x": look.x,
+			"look_y": look.y,
 			"processed_x": joypad_dir.x,
 			"processed_y": joypad_dir.y,
 			"yaw_before": yaw_before,
@@ -170,7 +186,8 @@ func _handle_joypad_rotation(delta: float) -> void:
 			"pitch_after": _camera.rotation.x,
 			"sensitivity": rates.x,
 			"vertical_sensitivity": rates.y,
-			"response_curve": curve
+			"response_curve": curve,
+			"vertical_response_curve": vertical_curve if not vertical_curve.is_empty() else curve
 		})
 
 ## Right-stick aim, through its physical stick's saved calibration
@@ -353,6 +370,7 @@ func _create_bullet_hole(target: Node3D) -> void:
 func start_curve_recording() -> void:
 	curve_samples.clear()
 	_curve_recording_start_usec = Time.get_ticks_usec()
+	_curve_recording_clock = 0.0
 	curve_recording_enabled = true
 
 

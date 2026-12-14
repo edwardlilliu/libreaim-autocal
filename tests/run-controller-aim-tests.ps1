@@ -10,7 +10,7 @@ try {
     & $Godot --headless --path $repoRoot --import
     if ($LASTEXITCODE -ne 0) { throw 'Godot import failed.' }
     $testLog = Join-Path $testDataRoot 'controller-aim-tests.log'
-    & $Godot --headless --path $repoRoot --script res://tests/controller_aim_test.gd --quit-after 1000 --log-file $testLog
+    & $Godot --headless --path $repoRoot --script res://tests/controller_aim_test.gd --quit-after 10000 --log-file $testLog
     $engineExitCode = $LASTEXITCODE
     $logText = Get-Content -LiteralPath $testLog -Raw
     if ($engineExitCode -ne 0 -or $logText -notmatch 'CONTROLLER AIM TESTS: \d+ checks, 0 failures' -or $logText -match 'SCRIPT ERROR|FAIL:') {
